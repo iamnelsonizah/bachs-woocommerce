@@ -50,7 +50,10 @@ add_action( 'plugins_loaded', static function () {
 PHP
 
 ln -s "$plugin" "$site/wp-content/plugins/bachs-woocommerce"
+# WooCommerce opens its setup wizard once, which would end the next command early.
+run eval 'delete_transient( "_wc_activation_redirect" );'
 run plugin activate bachs-woocommerce
+run plugin is-active bachs-woocommerce || { echo 'The plugin could not be activated.' >&2; exit 1; }
 # A new site has only one kind of order table, and the tests use both.
 run eval 'wc_get_container()->get( \Automattic\WooCommerce\Internal\DataStores\Orders\DataSynchronizer::class )->create_database_tables();'
 echo "Ready. Run: tests/run.sh $site"
