@@ -19,12 +19,108 @@ final class Bachs_Api_Client {
 	/** @var string */
 	private $api_key;
 
+	/** @var int */
+	private $timeout;
+
 	/**
 	 * @param string|null $environment Optional environment override.
+	 * @param int         $timeout Request timeout in seconds.
 	 */
-	public function __construct( $environment = null ) {
+	public function __construct( $environment = null, $timeout = 20 ) {
 		$this->environment = $environment ? $environment : Bachs_Settings::environment();
-		$this->api_key     = Bachs_Settings::api_key();
+		$this->api_key     = Bachs_Settings::api_key( $this->environment );
+		$this->timeout     = max( 1, (int) $timeout );
+	}
+
+	/**
+	 * Charge a customer's saved card without the customer present.
+	 *
+	 * @param array  $payload Charge request.
+	 * @param string $idempotency_key Stable key for this charge.
+	 * @return array Payment record. A declined card is returned, not thrown.
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function create_charge( $payload, $idempotency_key ) {
+		return $this->request( 'POST', '/v1/charges', $payload, $idempotency_key );
+	}
+
+	/**
+	 * Create a Bachs customer.
+	 *
+	 * @param array $payload Customer details.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function create_customer( $payload ) {
+		return $this->request( 'POST', '/v1/customers', $payload );
+	}
+
+	/**
+	 * Search Bachs customers.
+	 *
+	 * @param array $filters Supported filters: search, limit, offset.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function list_customers( $filters = array() ) {
+		return $this->request( 'GET', $this->query_path( '/v1/customers', $filters, array( 'search', 'limit', 'offset' ) ) );
+	}
+
+	/**
+	 * Read one page of payments. Used as a harmless credentials check.
+	 *
+	 * @param array $filters Supported filters such as limit.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function list_payments( $filters = array() ) {
+		return $this->request( 'GET', $this->query_path( '/v1/payments', $filters, array( 'limit', 'offset', 'search' ) ) );
+	}
+
+	/**
+	 * List webhook endpoints registered on the account.
+	 *
+	 * @param array $filters Supported filters such as limit and offset.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function list_webhook_endpoints( $filters = array() ) {
+		return $this->request( 'GET', $this->query_path( '/v1/webhooks/endpoints', $filters, array( 'limit', 'offset' ) ) );
+	}
+
+	/**
+	 * Register a webhook endpoint. The response carries its signing secret.
+	 *
+	 * @param array  $payload Endpoint name, URL, and event types.
+	 * @param string $idempotency_key Stable key for retries.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function create_webhook_endpoint( $payload, $idempotency_key ) {
+		return $this->request( 'POST', '/v1/webhooks/endpoints', $payload, $idempotency_key );
+	}
+
+	/**
+	 * Change an existing webhook endpoint.
+	 *
+	 * @param string $endpoint_id Bachs endpoint identifier.
+	 * @param array  $payload Fields to change.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function update_webhook_endpoint( $endpoint_id, $payload ) {
+		return $this->request( 'PATCH', '/v1/webhooks/endpoints/' . rawurlencode( $endpoint_id ), $payload );
+	}
+
+	/**
+	 * Read the signing secret of an existing webhook endpoint.
+	 *
+	 * @param string $endpoint_id Bachs endpoint identifier.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	public function retrieve_webhook_secret( $endpoint_id ) {
+		return $this->request( 'GET', '/v1/webhooks/endpoints/' . rawurlencode( $endpoint_id ) . '/secret' );
 	}
 
 	/**
@@ -284,14 +380,14 @@ final class Bachs_Api_Client {
 	}
 
 	/**
-	 * Read a previously issued virtual account.
+	 * Read the merchant's virtual account for a currency.
 	 *
-	 * @param string $virtual_account_id Bachs virtual account identifier.
+	 * @param string $currency Account currency.
 	 * @return array
-	 * @throws Bachs_Api_Exception When the API request fails.
+	 * @throws Bachs_Api_Exception When the API request fails or no account exists.
 	 */
-	public function retrieve_virtual_account( $virtual_account_id ) {
-		return $this->request( 'GET', '/v1/virtual-accounts/' . rawurlencode( $virtual_account_id ) );
+	public function retrieve_virtual_account( $currency = 'NGN' ) {
+		return $this->request( 'GET', $this->query_path( '/v1/virtual-accounts', array( 'currency' => $currency ), array( 'currency' ) ) );
 	}
 
 	/**
@@ -339,16 +435,16 @@ final class Bachs_Api_Client {
 	 */
 	private function request( $method, $path, $payload = array(), $idempotency_key = '', $content_type = 'application/json' ) {
 		if ( ! in_array( $this->environment, array( 'sandbox', 'live' ), true ) ) {
-			throw new Bachs_Api_Exception( __( 'The Bachs environment is not configured correctly.', 'bachs-woocommerce' ) );
+			throw new Bachs_Api_Exception( __( 'The Bachs environment is not configured correctly.', 'bachs-woocommerce' ), 0, 'not_sent' );
 		}
 
 		$expected_prefix = 'live' === $this->environment ? 'sk_live_' : 'sk_sandbox_';
 		if ( '' === $this->api_key || 0 !== strpos( $this->api_key, $expected_prefix ) ) {
-			throw new Bachs_Api_Exception( __( 'The Bachs API key does not match the selected environment.', 'bachs-woocommerce' ) );
+			throw new Bachs_Api_Exception( __( 'The Bachs API key does not match the selected environment.', 'bachs-woocommerce' ), 0, 'not_sent' );
 		}
 
 		if ( ! preg_match( '#^/v1/[A-Za-z0-9/_%-]+(?:\?[A-Za-z0-9_=&%.-]*)?$#', $path ) ) {
-			throw new Bachs_Api_Exception( __( 'The Bachs API path is invalid.', 'bachs-woocommerce' ) );
+			throw new Bachs_Api_Exception( __( 'The Bachs API path is invalid.', 'bachs-woocommerce' ), 0, 'not_sent' );
 		}
 
 		$base_url = 'live' === $this->environment ? 'https://api.bachs.io' : 'https://sandbox-api.bachs.io';
@@ -358,7 +454,7 @@ final class Bachs_Api_Client {
 		);
 		$args = array(
 			'method'              => strtoupper( $method ),
-			'timeout'             => 20,
+			'timeout'             => $this->timeout,
 			'redirection'         => 0,
 			'limit_response_size' => 1048576,
 			'sslverify'           => true,
@@ -369,13 +465,13 @@ final class Bachs_Api_Client {
 			$args['headers']['Content-Type'] = $content_type;
 			$args['body'] = is_string( $payload ) ? $payload : wp_json_encode( $payload );
 			if ( false === $args['body'] ) {
-				throw new Bachs_Api_Exception( __( 'The Bachs request could not be encoded.', 'bachs-woocommerce' ) );
+				throw new Bachs_Api_Exception( __( 'The Bachs request could not be encoded.', 'bachs-woocommerce' ), 0, 'not_sent' );
 			}
 		}
 
 		if ( '' !== $idempotency_key ) {
 			if ( strlen( $idempotency_key ) > 255 || preg_match( '/[\r\n]/', $idempotency_key ) ) {
-				throw new Bachs_Api_Exception( __( 'The Bachs idempotency key is invalid.', 'bachs-woocommerce' ) );
+				throw new Bachs_Api_Exception( __( 'The Bachs idempotency key is invalid.', 'bachs-woocommerce' ), 0, 'not_sent' );
 			}
 			$args['headers']['Idempotency-Key'] = $idempotency_key;
 		}
@@ -393,7 +489,7 @@ final class Bachs_Api_Client {
 
 		if ( $status < 200 || $status >= 300 ) {
 			$error_code = isset( $body['error_code'] ) ? sanitize_key( $body['error_code'] ) : 'api_error';
-			throw new Bachs_Api_Exception( __( 'Bachs could not complete the request. Check the gateway settings and try again.', 'bachs-woocommerce' ), $status, $error_code );
+			throw new Bachs_Api_Exception( __( 'Bachs could not complete the request. Check the gateway settings and try again.', 'bachs-woocommerce' ), $status, $error_code, isset( $body['detail'] ) ? $body['detail'] : '' );
 		}
 
 		return $body;

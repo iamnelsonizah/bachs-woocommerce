@@ -19,7 +19,17 @@ The plugin has no Composer dependencies or JavaScript build step. From the repos
 find . -name '*.php' -print0 | xargs -0 -n1 php -l
 node --check assets/js/blocks.js
 node --check assets/js/overlay-checkout.js
+node --check assets/js/admin.js
 ```
+
+Then run the automated tests, which need PHP, WP-CLI, and MySQL. They use a throwaway site and a simulated Bachs:
+
+```bash
+tests/setup.sh /tmp/bachs-test-site
+tests/run.sh /tmp/bachs-test-site
+```
+
+Add a test for every bug you fix. See `tests/README.md`.
 
 For changes to checkout, webhook, payment, or refund behavior, validate with a Sandbox Bachs account and a WooCommerce store before requesting review. Never use Live credentials for development.
 

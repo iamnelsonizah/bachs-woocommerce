@@ -1,47 +1,278 @@
-.bachs-tools-overview {
-	max-width: 1000px;
+/* Shared by Bachs tools, the gateway settings, and the order panel.
+   Colors follow WordPress admin so each user's color scheme still applies. */
+.bachs-tools {
+	max-width: 1120px;
 }
 
-.bachs-tools-overview > p {
-	max-width: 760px;
+.bachs-tools h2 {
+	margin: 32px 0 8px;
+	font-size: 18px;
+	line-height: 1.4;
+}
+
+.bachs-tools > p,
+.bachs-tools section > p {
+	max-width: 72ch;
 	font-size: 14px;
 	line-height: 1.6;
 }
 
-.bachs-tools-checks,
-.bachs-tools-next-steps {
-	margin: 22px 0;
-	padding: 18px 22px;
+.bachs-tools .nav-tab-wrapper {
+	margin-bottom: 24px;
+}
+
+.bachs-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+}
+
+/* Status badges always carry text, so color is never the only signal. */
+.bachs-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 4px;
+	background: #f0f0f1;
+	color: #3c434a;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.6;
+	white-space: nowrap;
+}
+
+.bachs-badge--good {
+	background: #dff3e4;
+	color: #0a4b1e;
+}
+
+.bachs-badge--warn {
+	background: #fcf0c3;
+	color: #614200;
+}
+
+.bachs-badge--bad {
+	background: #fbe3e4;
+	color: #8a1f20;
+}
+
+.bachs-card {
+	margin: 0 0 24px;
 	border: 1px solid #dcdcde;
 	border-radius: 8px;
 	background: #fff;
 }
 
-.bachs-tools-checks h3,
-.bachs-tools-next-steps h3 {
-	margin-top: 0;
+.bachs-card > header,
+.bachs-card > .bachs-card__body {
+	padding: 16px 24px;
 }
 
-.bachs-tools-checks ul,
-.bachs-tools-next-steps ol {
-	margin: 0 0 12px 1.4em;
+.bachs-card > header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	border-bottom: 1px solid #f0f0f1;
 }
 
-.bachs-tools-checks li,
-.bachs-tools-next-steps li {
-	margin: 0 0 10px;
-	line-height: 1.5;
+.bachs-card h2 {
+	margin: 0;
+	font-size: 16px;
 }
 
-.bachs-tools-checks li > span {
-	display: inline-block;
-	width: 1.4em;
-	color: #176b52;
-	font-weight: 700;
+.bachs-steps {
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
-.bachs-tools-checks li > strong {
-	margin-left: 8px;
+.bachs-steps > li {
+	display: grid;
+	grid-template-columns: 24px minmax(0, 1fr) auto;
+	gap: 4px 12px;
+	align-items: start;
+	margin: 0;
+	padding: 16px 24px;
+	border-bottom: 1px solid #f0f0f1;
+}
+
+.bachs-steps > li:last-child {
+	border-bottom: 0;
+}
+
+.bachs-steps__mark {
+	width: 20px;
+	height: 20px;
+	color: #787c82;
+}
+
+.is-done > .bachs-steps__mark {
+	color: #1a7f37;
+}
+
+.bachs-steps strong {
+	font-size: 14px;
+	line-height: 20px;
+}
+
+.bachs-steps p {
+	max-width: 65ch;
+	margin: 4px 0 0;
 	color: #50575e;
+}
+
+.bachs-steps form p {
+	margin: 0;
+}
+
+.bachs-url {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.bachs-url code {
+	padding: 6px 8px;
+	overflow-wrap: anywhere;
+}
+
+.bachs-facts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 16px 32px;
+	margin: 0;
+}
+
+.bachs-facts dt {
+	color: #50575e;
+}
+
+.bachs-facts dd {
+	margin: 4px 0 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.bachs-balances {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 16px;
+	margin: 0 0 24px;
+}
+
+.bachs-balances .bachs-card {
+	margin: 0;
+	padding: 16px 24px;
+}
+
+.bachs-balances__amount {
+	margin: 4px 0 8px;
+	font-size: 24px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.3;
+}
+
+.bachs-balances p {
+	margin: 0;
+	color: #50575e;
+}
+
+.bachs-table-wrap {
+	margin: 8px 0 24px;
+	overflow-x: auto;
+}
+
+.bachs-table-wrap td {
+	vertical-align: middle;
+	font-variant-numeric: tabular-nums;
+}
+
+.bachs-table-wrap code {
 	font-size: 12px;
+}
+
+.bachs-empty {
+	padding: 24px;
+	border: 1px dashed #c3c4c7;
+	border-radius: 8px;
+	color: #50575e;
+}
+
+.bachs-tools details > summary,
+.bachs-panel details > summary {
+	cursor: pointer;
+	color: var(--wp-admin-theme-color, #2271b1);
+	font-weight: 600;
+}
+
+.bachs-tools details[open] > summary {
+	margin-bottom: 8px;
+}
+
+.bachs-choice {
+	display: inline-block;
+	margin: 0 12px 6px 0;
+}
+
+/* Order panel */
+.bachs-panel dl {
+	margin: 0 0 12px;
+}
+
+.bachs-panel dl > div {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 6px 0;
+}
+
+.bachs-panel dt {
+	flex: none;
+	color: #50575e;
+}
+
+.bachs-panel dd {
+	min-width: 0;
+	margin: 0;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+
+.bachs-panel label {
+	display: block;
+	margin-bottom: 4px;
+	font-weight: 600;
+}
+
+.bachs-refund {
+	padding-top: 12px;
+	border-top: 1px solid #f0f0f1;
+}
+
+/* Gateway settings */
+.bachs-secret-remove {
+	margin-left: 8px;
+	white-space: nowrap;
+}
+
+@media (max-width: 782px) {
+	.bachs-steps > li {
+		grid-template-columns: 24px minmax(0, 1fr);
+		padding: 16px;
+	}
+
+	.bachs-steps__action {
+		grid-column: 2;
+	}
+
+	.bachs-secret-remove {
+		display: block;
+		margin: 8px 0 0;
+	}
 }

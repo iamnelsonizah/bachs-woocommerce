@@ -1,0 +1,71 @@
+.bachs-wc-test-badge {
+	display: inline-block;
+	margin-left: 8px;
+	padding: 2px 8px;
+	border-radius: 4px;
+	background: #fcf0c3;
+	color: #614200;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+.bachs-wc-content p {
+	margin: 0 0 8px;
+}
+
+.bachs-wc-test-note {
+	font-size: 0.875em;
+}
+
+/* Inherit the theme's own text and button styles so the page feels native. */
+.bachs-wc-overlay {
+	max-width: 520px;
+	margin: 24px auto;
+	padding: 32px 24px;
+	border: 1px solid rgba(128, 128, 128, 0.35);
+	border-radius: 8px;
+	text-align: center;
+}
+
+.bachs-wc-overlay__total {
+	margin: 0 0 4px;
+	font-size: 1.75em;
+	font-weight: 700;
+	line-height: 1.2;
+}
+
+.bachs-wc-overlay__order {
+	margin: 0 0 20px;
+	font-size: 0.9em;
+}
+
+.bachs-wc-overlay [role="status"] {
+	min-height: 3em;
+	margin: 0 0 16px;
+}
+
+.bachs-wc-overlay[data-state="error"] [role="status"] {
+	color: #b32d2e;
+	font-weight: 600;
+}
+
+.bachs-wc-overlay .button {
+	min-height: 44px;
+}
+
+.bachs-wc-overlay .button[disabled] {
+	cursor: progress;
+}
+
+.bachs-wc-overlay__alternative {
+	display: inline-block;
+	margin-top: 16px;
+	padding: 6px;
+	font-size: 0.9em;
+}
+
+.bachs-wc-overlay [hidden] {
+	display: none !important;
+}

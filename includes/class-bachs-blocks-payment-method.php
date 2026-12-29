@@ -33,13 +33,7 @@ final class Bachs_Blocks_Payment_Method extends \Automattic\WooCommerce\Blocks\P
 	 * @return bool
 	 */
 	public function is_active() {
-		$environment = Bachs_Settings::environment();
-		$key         = Bachs_Settings::api_key();
-		$prefix      = 'live' === $environment ? 'sk_live_' : 'sk_sandbox_';
-		return 'yes' === $this->setting( 'enabled', 'no' )
-			&& 0 === strpos( $key, $prefix )
-			&& Bachs_Settings::has_current_webhook_secret()
-			&& ( 'sandbox' === $environment || is_ssl() );
+		return 'yes' === $this->setting( 'enabled', 'no' ) && Bachs_Settings::is_ready_for_checkout();
 	}
 
 	/**
@@ -51,7 +45,7 @@ final class Bachs_Blocks_Payment_Method extends \Automattic\WooCommerce\Blocks\P
 		wp_register_script(
 			'bachs-wc-blocks',
 			BACHS_WC_URL . 'assets/js/blocks.js',
-			array( 'wc-blocks-registry', 'wc-settings', 'wp-element' ),
+			array( 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities' ),
 			BACHS_WC_VERSION,
 			true
 		);
@@ -70,7 +64,12 @@ final class Bachs_Blocks_Payment_Method extends \Automattic\WooCommerce\Blocks\P
 		return array(
 			'title'       => $this->setting( 'title', __( 'Bachs', 'bachs-woocommerce' ) ),
 			'description' => $this->setting( 'description', __( 'You will complete payment on Bachs secure checkout, then return to this store.', 'bachs-woocommerce' ) ),
-			'supports'    => array( 'products' ),
+			'supports'    => array_merge( array( 'products' ), Bachs_Subscriptions::features() ),
+			'consent'     => Bachs_Subscriptions::is_subscription_checkout() ? Bachs_Subscriptions::consent_text() : '',
+			'buttonLabel' => __( 'Continue to Bachs', 'bachs-woocommerce' ),
+			'testMode'    => 'sandbox' === Bachs_Settings::environment(),
+			'testLabel'   => __( 'Test mode', 'bachs-woocommerce' ),
+			'testNote'    => __( 'No real money will be taken.', 'bachs-woocommerce' ),
 		);
 	}
 

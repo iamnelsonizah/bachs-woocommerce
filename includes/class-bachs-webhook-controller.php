@@ -53,7 +53,16 @@ final class Bachs_Webhook_Controller {
 			return new WP_Error( 'bachs_payload_too_large', __( 'The Bachs webhook payload is too large.', 'bachs-woocommerce' ), array( 'status' => 413 ) );
 		}
 
-		$secrets = Bachs_Settings::webhook_secrets();
+		// Try both environments so payments in progress still arrive after a merchant
+		// switches between Sandbox and Live. The match decides which orders it may touch.
+		$active  = Bachs_Settings::environment();
+		$secrets = array();
+		foreach ( array( $active, 'live' === $active ? 'sandbox' : 'live' ) as $candidate ) {
+			$candidate_secrets = Bachs_Settings::webhook_secrets( $candidate );
+			if ( ! empty( $candidate_secrets ) ) {
+				$secrets[ $candidate ] = $candidate_secrets;
+			}
+		}
 		if ( empty( $secrets ) ) {
 			return new WP_Error( 'bachs_webhook_not_configured', __( 'The Bachs webhook signing secret is not configured.', 'bachs-woocommerce' ), array( 'status' => 503 ) );
 		}
@@ -64,7 +73,15 @@ final class Bachs_Webhook_Controller {
 			'x-bachs-signature'    => $request->get_header( 'x-bachs-signature' ),
 		);
 
-		if ( ! Bachs_Webhook_Verifier::verify( $raw_body, $headers, $secrets ) ) {
+		$environment = null;
+		foreach ( $secrets as $candidate => $candidate_secrets ) {
+			if ( Bachs_Webhook_Verifier::verify( $raw_body, $headers, $candidate_secrets ) ) {
+				$environment = $candidate;
+				break;
+			}
+		}
+		if ( null === $environment ) {
+			Bachs_Webhook_Status::record_rejected( '' !== trim( (string) $headers['x-bachs-signature-v2'] . $headers['x-bachs-signature'] ) );
 			return new WP_Error( 'bachs_invalid_signature', __( 'The Bachs webhook signature is invalid or expired.', 'bachs-woocommerce' ), array( 'status' => 400 ) );
 		}
 
@@ -78,7 +95,8 @@ final class Bachs_Webhook_Controller {
 			return new WP_Error( 'bachs_missing_event_id', __( 'The Bachs webhook event ID is missing.', 'bachs-woocommerce' ), array( 'status' => 400 ) );
 		}
 
-		$lock = self::acquire_event_lock( $event_id );
+		Bachs_Webhook_Status::record_verified( $environment, $event['type'] );
+		$lock = Bachs_Lock::acquire( 'event_' . $event_id );
 		if ( ! $lock ) {
 			// A 5xx asks Bachs to retry. A simultaneous request must not acknowledge
 			// an event that the current request may not have finished processing.
@@ -86,40 +104,20 @@ final class Bachs_Webhook_Controller {
 		}
 
 		try {
-			Bachs_Order_Service::handle_event( $event );
+			$order_id = Bachs_Order_Service::handle_event( $event, $environment );
+			if ( false === $order_id && 0 === strpos( $event['type'], 'collection.' ) ) {
+				// Normal when a Bachs account also takes payments outside this store.
+				wc_get_logger()->info( 'A payment event did not belong to any WooCommerce order (event ' . $event_id . ').', array( 'source' => 'bachs-woocommerce' ) );
+			}
+			Bachs_Alerts::handle_event( $event, $environment, $order_id );
 			return new WP_REST_Response( array( 'received' => true ), 200 );
 		} catch ( Throwable $exception ) {
 			// Do not log payloads or exception text: either may contain personal data.
 			self::log_processing_failure( $exception );
 			return new WP_Error( 'bachs_event_processing_failed', __( 'The Bachs event could not be processed. It can be retried.', 'bachs-woocommerce' ), array( 'status' => 500 ) );
 		} finally {
-			delete_option( $lock );
+			Bachs_Lock::release( $lock );
 		}
-	}
-
-	/**
-	 * Use WordPress's atomic option insert as a short-lived duplicate-event lock.
-	 *
-	 * @param string $event_id Provider event ID.
-	 * @return string|false Lock option name or false when another request owns it.
-	 */
-	private static function acquire_event_lock( $event_id ) {
-		$name = 'bachs_wc_lock_' . hash( 'sha256', $event_id );
-		$now  = time();
-
-		if ( add_option( $name, (string) $now, '', false ) ) {
-			return $name;
-		}
-
-		$created_at = (int) get_option( $name, 0 );
-		if ( $created_at > 0 && $now - $created_at > 120 ) {
-			delete_option( $name );
-			if ( add_option( $name, (string) $now, '', false ) ) {
-				return $name;
-			}
-		}
-
-		return false;
 	}
 
 	/**

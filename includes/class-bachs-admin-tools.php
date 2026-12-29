@@ -27,7 +27,7 @@ final class Bachs_Admin_Tools {
 	/** Load the setup overview styles only on the Bachs tools screen. */
 	public static function enqueue_assets( $hook_suffix ) {
 		if ( false !== strpos( (string) $hook_suffix, self::PAGE_SLUG ) ) {
-			wp_enqueue_style( 'bachs-wc-admin-tools', BACHS_WC_URL . 'assets/css/admin-tools.css', array(), BACHS_WC_VERSION );
+			self::enqueue_shared_assets();
 		}
 	}
 
@@ -50,7 +50,7 @@ final class Bachs_Admin_Tools {
 		}
 
 		$tabs = array(
-			'overview'      => __( 'Overview', 'bachs-woocommerce' ),
+			'overview'      => __( 'Setup', 'bachs-woocommerce' ),
 			'products'      => __( 'Products', 'bachs-woocommerce' ),
 			'subscriptions' => __( 'Subscriptions', 'bachs-woocommerce' ),
 			'disputes'      => __( 'Disputes', 'bachs-woocommerce' ),
@@ -64,12 +64,12 @@ final class Bachs_Admin_Tools {
 			$tab = 'overview';
 		}
 
-		echo '<div class="wrap"><h1>' . esc_html__( 'Bachs tools', 'bachs-woocommerce' ) . '</h1>';
+		echo '<div class="wrap bachs-tools"><h1 class="bachs-title">' . esc_html__( 'Bachs tools', 'bachs-woocommerce' ) . ' ' . self::badge( Bachs_Settings::environment() ) . '</h1><hr class="wp-header-end">'; // phpcs:ignore WordPress.Security.EscapeOutput -- badge() escapes.
 		self::render_notice();
 		echo '<nav class="nav-tab-wrapper" aria-label="' . esc_attr__( 'Bachs tools', 'bachs-woocommerce' ) . '">';
 		foreach ( $tabs as $key => $label ) {
 			$url = add_query_arg( array( 'page' => self::PAGE_SLUG, 'tab' => $key ), admin_url( 'admin.php' ) );
-			echo '<a class="nav-tab ' . ( $tab === $key ? 'nav-tab-active' : '' ) . '" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
+			echo '<a class="nav-tab ' . ( $tab === $key ? 'nav-tab-active" aria-current="page' : '' ) . '" href="' . esc_url( $url ) . '">' . esc_html( $label ) . '</a>';
 		}
 		echo '</nav>';
 		if ( 'overview' === $tab ) {
@@ -115,40 +115,229 @@ final class Bachs_Admin_Tools {
 		echo '</div>';
 	}
 
-	/** Give store managers one clear place to check setup and find next steps. */
-	private static function render_overview() {
-		$options = get_option( Bachs_Settings::OPTION_NAME, array() );
-		$options = is_array( $options ) ? $options : array();
-		$environment = Bachs_Settings::environment();
-		$expected_prefix = 'live' === $environment ? 'sk_live_' : 'sk_sandbox_';
-		$key_ready = 0 === strpos( Bachs_Settings::api_key(), $expected_prefix );
-		$webhook_ready = Bachs_Settings::has_current_webhook_secret();
-		$enabled = isset( $options['enabled'] ) && 'yes' === $options['enabled'];
-		$ssl_ready = 'live' !== $environment || is_ssl();
-		$settings_url = admin_url( 'admin.php?page=wc-settings&tab=checkout&section=bachs' );
-		$analytics_url = admin_url( 'admin.php?page=wc-admin&path=/analytics/overview' );
-		$checks = array(
-			array( __( 'Payment method enabled', 'bachs-woocommerce' ), $enabled ),
-			array( sprintf( __( '%s API key configured', 'bachs-woocommerce' ), ucfirst( $environment ) ), $key_ready ),
-			array( sprintf( __( '%s webhook secret configured', 'bachs-woocommerce' ), ucfirst( $environment ) ), $webhook_ready ),
-			array( __( 'Secure HTTPS checkout', 'bachs-woocommerce' ), $ssl_ready ),
-		);
+	/** Load the styles and behavior shared by every Bachs admin screen. */
+	public static function enqueue_shared_assets() {
+		wp_enqueue_style( 'bachs-wc-admin', BACHS_WC_URL . 'assets/css/admin-tools.css', array(), BACHS_WC_VERSION );
+		wp_enqueue_script( 'bachs-wc-admin', BACHS_WC_URL . 'assets/js/admin.js', array(), BACHS_WC_VERSION, true );
+		wp_localize_script( 'bachs-wc-admin', 'BachsAdmin', array( 'copied' => __( 'Copied', 'bachs-woocommerce' ) ) );
+	}
 
-		echo '<div class="bachs-tools-overview">';
-		echo '<h2>' . esc_html__( 'Bachs payment setup', 'bachs-woocommerce' ) . '</h2>';
-		echo '<p>' . esc_html__( 'Use Sandbox to verify a complete customer payment first. Switch to Live after the order and signed webhook are both confirmed.', 'bachs-woocommerce' ) . '</p>';
-		echo '<p><a class="button button-primary" href="' . esc_url( $settings_url ) . '">' . esc_html__( 'Open payment settings', 'bachs-woocommerce' ) . '</a> <a class="button" href="' . esc_url( $analytics_url ) . '">' . esc_html__( 'View WooCommerce Analytics', 'bachs-woocommerce' ) . '</a></p>';
-		echo '<div class="bachs-tools-checks"><h3>' . esc_html__( 'Environment status', 'bachs-woocommerce' ) . '</h3><p><strong>' . esc_html__( 'Active environment:', 'bachs-woocommerce' ) . '</strong> ' . esc_html( ucfirst( $environment ) ) . '</p><ul>';
-		foreach ( $checks as $check ) {
-			$label = $check[0];
-			$passed = $check[1];
-			$symbol = $passed ? '✓' : '○';
-			$state = $passed ? __( 'Ready', 'bachs-woocommerce' ) : __( 'Needs attention', 'bachs-woocommerce' );
-			echo '<li><span aria-hidden="true">' . esc_html( $symbol ) . '</span> ' . esc_html( $label ) . ' <strong>' . esc_html( $state ) . '</strong></li>';
+	/**
+	 * Render a provider status as a readable badge.
+	 *
+	 * @param string $status Raw status.
+	 * @return string Escaped HTML.
+	 */
+	public static function badge( $status ) {
+		$status = strtolower( (string) $status );
+		$tones  = array(
+			'good' => array( 'paid', 'active', 'approved', 'completed', 'succeeded', 'won', 'ready', 'enabled', 'refunded' ),
+			'warn' => array( 'sandbox', 'needs_review', 'needs_response', 'past_due', 'pending', 'pending_review', 'processing', 'requesting', 'recording', 'under_review', 'trialing', 'paused', 'unpaid' ),
+			'bad'  => array( 'failed', 'rejected', 'lost' ),
+		);
+		$tone = '';
+		foreach ( $tones as $name => $statuses ) {
+			if ( in_array( $status, $statuses, true ) ) {
+				$tone = ' bachs-badge--' . $name;
+			}
 		}
-		echo '</ul></div>';
-		echo '<div class="bachs-tools-next-steps"><h3>' . esc_html__( 'A simple launch checklist', 'bachs-woocommerce' ) . '</h3><ol><li>' . esc_html__( 'Add the matching Sandbox or Live API key and webhook signing secret in payment settings.', 'bachs-woocommerce' ) . '</li><li>' . esc_html__( 'Register the displayed webhook URL in Bachs and subscribe to the payment and refund events.', 'bachs-woocommerce' ) . '</li><li>' . esc_html__( 'Place a test order, complete checkout, and confirm WooCommerce updates the order after the signed webhook arrives.', 'bachs-woocommerce' ) . '</li></ol><p>' . esc_html__( 'Use WooCommerce Analytics for store sales, orders, and product performance. Bachs tools below are for account resources such as payouts, disputes, and virtual accounts.', 'bachs-woocommerce' ) . '</p></div>';
-		echo '</div>';
+		$labels = array(
+			'paid'           => __( 'Paid', 'bachs-woocommerce' ),
+			'unpaid'         => __( 'Not paid', 'bachs-woocommerce' ),
+			'sandbox'        => __( 'Sandbox', 'bachs-woocommerce' ),
+			'live'           => __( 'Live', 'bachs-woocommerce' ),
+			'refunded'       => __( 'Refunded', 'bachs-woocommerce' ),
+			'requesting'     => __( 'Not confirmed', 'bachs-woocommerce' ),
+			'needs_review'   => __( 'Needs review', 'bachs-woocommerce' ),
+			'needs_response' => __( 'Needs response', 'bachs-woocommerce' ),
+		);
+		$label = isset( $labels[ $status ] ) ? $labels[ $status ] : ucfirst( str_replace( '_', ' ', $status ) );
+		return '' === $status ? '' : '<span class="bachs-badge' . esc_attr( $tone ) . '">' . esc_html( $label ) . '</span>';
+	}
+
+	/** Format a decimal string with its currency, keeping every digit Bachs sent. */
+	private static function money( $amount, $currency ) {
+		$amount = (string) $amount;
+		if ( preg_match( '/^(-?)(\d+)(\.\d+)?$/', $amount, $parts ) ) {
+			$amount = $parts[1] . strrev( implode( ',', str_split( strrev( $parts[2] ), 3 ) ) ) . ( isset( $parts[3] ) ? $parts[3] : '' );
+		}
+		return trim( $currency . ' ' . $amount );
+	}
+
+	/** Show a provider timestamp in the store's own timezone and format. */
+	private static function when( $value ) {
+		$time = '' === (string) $value ? false : strtotime( (string) $value );
+		return $time ? wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $time ) : (string) $value;
+	}
+
+	/** Guide a store manager from a new install to a confirmed payment. */
+	private static function render_overview() {
+		$environment = Bachs_Settings::environment();
+		$name        = 'live' === $environment ? __( 'Live', 'bachs-woocommerce' ) : __( 'Sandbox', 'bachs-woocommerce' );
+		$options     = Bachs_Settings::all();
+		$settings    = admin_url( 'admin.php?page=wc-settings&tab=checkout&section=bachs' );
+		$status      = Bachs_Webhook_Status::get( $environment );
+		$verified    = isset( $status['verified']['time'] ) ? (int) $status['verified']['time'] : 0;
+		$rejected    = isset( $status['rejected']['time'] ) ? (int) $status['rejected']['time'] : 0;
+		$tested      = get_option( 'bachs_wc_connection_ok', array() );
+		$key_print   = self::key_fingerprint();
+		$key_ready   = Bachs_Settings::has_valid_api_key();
+		$connected   = $key_ready && is_array( $tested ) && isset( $tested[ $environment ] ) && hash_equals( (string) $tested[ $environment ], $key_print );
+		$secret      = Bachs_Settings::has_current_webhook_secret();
+		$currency    = get_woocommerce_currency();
+		$enabled     = isset( $options['enabled'] ) && 'yes' === $options['enabled'];
+		$edit        = '<a class="button" href="' . esc_url( $settings ) . '">' . esc_html__( 'Open settings', 'bachs-woocommerce' ) . '</a>';
+
+		echo '<section>';
+		if ( ! Bachs_Settings::is_supported_currency( $currency ) ) {
+			/* translators: %s: store currency code. */
+			echo '<div class="notice notice-error inline"><p>' . esc_html( sprintf( __( 'Bachs cannot price a checkout in %s, so it is hidden from customers. Change the store currency under WooCommerce → Settings → General.', 'bachs-woocommerce' ), $currency ) ) . '</p></div>';
+		}
+		if ( 'live' === $environment && ! is_ssl() ) {
+			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Live payments need HTTPS, so Bachs is hidden from customers until this site uses it.', 'bachs-woocommerce' ) . '</p></div>';
+		}
+		if ( $rejected > $verified ) {
+			/* translators: %s: how long ago. */
+			echo '<div class="notice notice-error inline"><p>' . esc_html( sprintf( __( 'A webhook was rejected %s ago because its signature did not match. If it came from Bachs, copy the signing secret again: orders will not update until it matches.', 'bachs-woocommerce' ), human_time_diff( $rejected ) ) ) . '</p></div>';
+		}
+
+		/* translators: %s: environment name. */
+		echo '<div class="bachs-card"><header><h2>' . esc_html( sprintf( __( '%s setup', 'bachs-woocommerce' ), $name ) ) . '</h2>' . $edit . '</header><ol class="bachs-steps">'; // phpcs:ignore WordPress.Security.EscapeOutput -- Escaped above.
+
+		self::step_start( $connected, __( 'Connect your Bachs account', 'bachs-woocommerce' ), $key_ready ? ( $connected ? __( 'The API key works.', 'bachs-woocommerce' ) : __( 'A key is saved. Test it to make sure Bachs accepts it.', 'bachs-woocommerce' ) ) : __( 'Create an API key in the Bachs Developer Portal, then add it in settings.', 'bachs-woocommerce' ) );
+		echo '</div><div class="bachs-steps__action">';
+		if ( $key_ready ) {
+			self::form_start( 'overview', 'test_connection' );
+			self::form_end( $connected ? __( 'Test again', 'bachs-woocommerce' ) : __( 'Test connection', 'bachs-woocommerce' ), $connected ? 'button' : 'button button-primary' );
+		}
+		echo '</div></li>';
+
+		self::step_start( $secret, __( 'Connect the webhook', 'bachs-woocommerce' ), $secret ? __( 'The signing secret is saved. Bachs uses this address to tell your store about payments.', 'bachs-woocommerce' ) : __( 'Bachs uses this address to tell your store about payments. Connect it automatically, or add it in the Bachs Developer Portal and paste the signing secret in settings.', 'bachs-woocommerce' ) );
+		echo '<div class="bachs-url"><code id="bachs-webhook-url">' . esc_html( self::webhook_url() ) . '</code><button type="button" class="button button-small" data-bachs-copy="bachs-webhook-url">' . esc_html__( 'Copy', 'bachs-woocommerce' ) . '</button></div>';
+		$known = get_option( 'bachs_wc_webhook_events', array() );
+		if ( $secret && ( ! isset( $known[ $environment ] ) || array_diff( Bachs_Webhook_Status::EVENTS, (array) $known[ $environment ] ) ) ) {
+			echo '<p>' . esc_html__( 'Version 0.5.0 also needs the events checkout.completed, payment_method.saved, and payout.failed. Choose Reconnect to add them. If you added the webhook by hand, tick them in the Bachs Developer Portal.', 'bachs-woocommerce' ) . '</p>';
+		}
+		echo '</div><div class="bachs-steps__action">';
+		if ( $key_ready && ! self::webhook_secret_is_constant() ) {
+			self::form_start( 'overview', 'connect_webhook' );
+			self::form_end( $secret ? __( 'Reconnect', 'bachs-woocommerce' ) : __( 'Connect automatically', 'bachs-woocommerce' ), $secret || ! $connected ? 'button' : 'button button-primary' );
+		}
+		echo '</div></li>';
+
+		self::step_start( $enabled, __( 'Turn on Bachs at checkout', 'bachs-woocommerce' ), $enabled ? __( 'Customers can choose Bachs when they pay.', 'bachs-woocommerce' ) : __( 'Tick "Enable Bachs payments" in settings.', 'bachs-woocommerce' ) );
+		echo '</div></li>';
+
+		$confirmed = $verified > 0;
+		self::step_start( $confirmed, 'live' === $environment ? __( 'Receive your first live payment', 'bachs-woocommerce' ) : __( 'Place a test order', 'bachs-woocommerce' ), $confirmed ? __( 'Bachs has reached this store with a signed webhook.', 'bachs-woocommerce' ) : __( 'Pay for an order and check that it moves to Processing by itself. That proves the webhook works.', 'bachs-woocommerce' ) );
+		echo '</div></li></ol></div>';
+
+		$review = count( wc_get_orders( array( 'payment_method' => 'bachs', 'status' => 'on-hold', 'limit' => 100, 'return' => 'ids' ) ) );
+		echo '<div class="bachs-card"><header><h2>' . esc_html__( 'Activity', 'bachs-woocommerce' ) . '</h2></header><div class="bachs-card__body"><dl class="bachs-facts">';
+		/* translators: 1: how long ago, 2: event type. */
+		echo '<div><dt>' . esc_html__( 'Last webhook', 'bachs-woocommerce' ) . '</dt><dd>' . esc_html( $verified ? sprintf( __( '%1$s ago (%2$s)', 'bachs-woocommerce' ), human_time_diff( $verified ), $status['verified']['type'] ) : __( 'None received yet', 'bachs-woocommerce' ) ) . '</dd></div>';
+		echo '<div><dt>' . esc_html__( 'Orders on hold for review', 'bachs-woocommerce' ) . '</dt><dd><a href="' . esc_url( self::orders_url( 'on-hold' ) ) . '">' . esc_html( number_format_i18n( $review ) . ( $review >= 100 ? '+' : '' ) ) . '</a></dd></div>';
+		$next = function_exists( 'as_next_scheduled_action' ) ? as_next_scheduled_action( Bachs_Reconciler::HOOK ) : false;
+		/* translators: %s: time until the next check. */
+		echo '<div><dt>' . esc_html__( 'Missed payment check', 'bachs-woocommerce' ) . '</dt><dd>' . esc_html( is_int( $next ) ? ( $next > time() ? sprintf( __( 'Runs in %s', 'bachs-woocommerce' ), human_time_diff( $next ) ) : __( 'Due now', 'bachs-woocommerce' ) ) : ( true === $next ? __( 'Running now', 'bachs-woocommerce' ) : __( 'Not scheduled', 'bachs-woocommerce' ) ) ) . '</dd></div>';
+		echo '</dl></div></div></section>';
+	}
+
+	/** Open one setup step. The caller closes the text column and list item. */
+	private static function step_start( $done, $title, $text ) {
+		$icon = $done
+			? '<path d="M10 1a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm4.2 7-5 5.2a.9.9 0 0 1-1.3 0L5.7 11l1.2-1.2 1.6 1.6 4.4-4.6L14.2 8Z" fill="currentColor"/>'
+			: '<circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.5"/>';
+		echo '<li class="' . ( $done ? 'is-done' : '' ) . '"><svg class="bachs-steps__mark" viewBox="0 0 20 20" aria-hidden="true">' . $icon . '</svg><div><strong>' . esc_html( $title ) . '</strong> <span class="screen-reader-text">' . esc_html( $done ? __( 'Done', 'bachs-woocommerce' ) : __( 'To do', 'bachs-woocommerce' ) ) . '</span><p>' . esc_html( $text ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput -- Static icon markup.
+	}
+
+	/** Return the public webhook address for this store. */
+	private static function webhook_url() {
+		return rest_url( Bachs_Webhook_Controller::ROUTE_NAMESPACE . Bachs_Webhook_Controller::ROUTE );
+	}
+
+	/** Link to the order list for a status on either order storage engine. */
+	private static function orders_url( $status ) {
+		$util = '\\Automattic\\WooCommerce\\Utilities\\OrderUtil';
+		return class_exists( $util ) && $util::custom_orders_table_usage_is_enabled()
+			? admin_url( 'admin.php?page=wc-orders&status=wc-' . $status )
+			: admin_url( 'edit.php?post_type=shop_order&post_status=wc-' . $status );
+	}
+
+	/** Identify the tested key without storing it, so a changed key needs a new test. */
+	private static function key_fingerprint() {
+		return substr( hash_hmac( 'sha256', Bachs_Settings::api_key(), wp_salt() ), 0, 32 );
+	}
+
+	/** Check whether wp-config.php controls the active webhook secret. */
+	private static function webhook_secret_is_constant() {
+		return defined( 'live' === Bachs_Settings::environment() ? 'BACHS_WC_LIVE_WEBHOOK_SECRET' : 'BACHS_WC_SANDBOX_WEBHOOK_SECRET' );
+	}
+
+	/** Confirm that Bachs accepts the saved key with the permission checkout needs. */
+	private static function handle_test_connection( $api ) {
+		$environment = Bachs_Settings::environment();
+		$tested      = get_option( 'bachs_wc_connection_ok', array() );
+		$tested      = is_array( $tested ) ? $tested : array();
+		unset( $tested[ $environment ] );
+		update_option( 'bachs_wc_connection_ok', $tested, false );
+		$api->list_payments( array( 'limit' => 1 ) );
+		$tested[ $environment ] = self::key_fingerprint();
+		update_option( 'bachs_wc_connection_ok', $tested, false );
+	}
+
+	/** Register this store's webhook in Bachs and save its signing secret. */
+	private static function handle_connect_webhook( $api ) {
+		$url  = self::webhook_url();
+		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
+		if ( 'https' !== wp_parse_url( $url, PHP_URL_SCHEME ) || 'localhost' === $host || preg_match( '/\.(local|test|localhost)$/', $host ) ) {
+			throw new InvalidArgumentException( esc_html__( 'Bachs can only reach a public HTTPS address. Connect the webhook from the public site, or use a tunnel while developing.', 'bachs-woocommerce' ) );
+		}
+		if ( self::webhook_secret_is_constant() ) {
+			throw new InvalidArgumentException( esc_html__( 'The webhook secret is set in wp-config.php, so it cannot be changed here.', 'bachs-woocommerce' ) );
+		}
+
+		// Reuse this store's endpoint when it exists, so events are not delivered twice.
+		$endpoint = null;
+		$offset   = 0;
+		do {
+			$page  = $api->list_webhook_endpoints( array( 'limit' => 50, 'offset' => $offset ) );
+			$items = self::items( $page, array( 'items' ) );
+			foreach ( $items as $item ) {
+				if ( untrailingslashit( self::value( $item, 'url' ) ) === untrailingslashit( $url ) ) {
+					$endpoint = $item;
+					break 2;
+				}
+			}
+			$offset += 50;
+		} while ( ! empty( $items ) && ! empty( $page['pagination']['has_more'] ) && $offset < 500 );
+
+		if ( $endpoint ) {
+			$id      = self::value( $endpoint, 'endpoint_id' );
+			$current = isset( $endpoint['event_types'] ) && is_array( $endpoint['event_types'] ) ? $endpoint['event_types'] : array();
+			// Read the secret first: without that permission, nothing should change.
+			$response = $api->retrieve_webhook_secret( $id );
+			$secret   = self::value( $response, 'secret' );
+			if ( array_diff( Bachs_Webhook_Status::EVENTS, $current ) || empty( $endpoint['enabled'] ) ) {
+				$api->update_webhook_endpoint( $id, array( 'enabled' => true, 'event_types' => array_values( array_unique( array_merge( $current, Bachs_Webhook_Status::EVENTS ) ) ) ) );
+			}
+		} else {
+			$payload  = array( 'name' => 'WooCommerce', 'url' => $url, 'event_types' => Bachs_Webhook_Status::EVENTS );
+			$response = $api->create_webhook_endpoint( $payload, 'bachs-wc-webhook-' . wp_generate_uuid4() );
+			$secret   = self::value( $response, 'signing_secret' );
+		}
+		if ( '' === $secret ) {
+			throw new Bachs_Api_Exception( __( 'Bachs did not return a signing secret.', 'bachs-woocommerce' ), 0, 'invalid_response' );
+		}
+
+		$options = Bachs_Settings::all();
+		$options[ 'live' === Bachs_Settings::environment() ? 'live_webhook_secret' : 'sandbox_webhook_secret' ] = $secret;
+		update_option( Bachs_Settings::OPTION_NAME, $options );
+
+		$connected = get_option( 'bachs_wc_webhook_events', array() );
+		$connected = is_array( $connected ) ? $connected : array();
+		$connected[ Bachs_Settings::environment() ] = Bachs_Webhook_Status::EVENTS;
+		update_option( 'bachs_wc_webhook_events', $connected, false );
 	}
 
 	/** Validate and dispatch a WooCommerce manager's write action. */
@@ -163,6 +352,14 @@ final class Bachs_Admin_Tools {
 		$api    = new Bachs_Api_Client();
 		try {
 			switch ( $action ) {
+				case 'test_connection':
+					self::handle_test_connection( $api );
+					$tab = 'overview';
+					break;
+				case 'connect_webhook':
+					self::handle_connect_webhook( $api );
+					$tab = 'overview';
+					break;
 				case 'create_product':
 					self::handle_create_product( $api );
 					$tab = 'products';
@@ -230,8 +427,10 @@ final class Bachs_Admin_Tools {
 				);
 			}
 			$extra = self::posted_dispute_return_args( $tab );
+			self::save_error( self::explain( $exception ) );
 			self::redirect( $tab, 'api_error', $exception->get_error_code(), $extra );
 		} catch ( InvalidArgumentException $exception ) {
+			self::save_error( $exception->getMessage() );
 			self::redirect( $tab, 'invalid', '', self::posted_dispute_return_args( $tab ) );
 		} catch ( Throwable $exception ) {
 			if ( function_exists( 'wc_get_logger' ) ) {
@@ -248,16 +447,16 @@ final class Bachs_Admin_Tools {
 		echo '<h2>' . esc_html__( 'Bachs product catalog', 'bachs-woocommerce' ) . '</h2>';
 		$products = self::items( $page, array( 'items', 'products' ) );
 		if ( empty( $products ) ) {
-			echo '<p>' . esc_html__( 'No products were returned for this page.', 'bachs-woocommerce' ) . '</p>';
+			echo '<p class="bachs-empty">' . esc_html__( 'No products yet. Create one below.', 'bachs-woocommerce' ) . '</p>';
 		} else {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Product', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Price', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Billing', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Product', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Price', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Billing', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 			foreach ( $products as $product ) {
 				$price = isset( $product['price'] ) && is_array( $product['price'] ) ? $product['price'] : array();
 				$cycle = isset( $product['billing_cycle'] ) && is_array( $product['billing_cycle'] ) ? $product['billing_cycle'] : array();
 				$billing = empty( $cycle ) ? __( 'One-time', 'bachs-woocommerce' ) : self::billing_label( $cycle );
-				echo '<tr><td>' . esc_html( self::value( $product, 'name' ) ) . '</td><td>' . esc_html( self::value( $price, 'amount' ) . ' ' . self::value( $price, 'currency' ) ) . '</td><td>' . esc_html( $billing ) . '</td><td>' . esc_html( self::value( $product, 'status' ) ) . '</td><td><code>' . esc_html( self::value( $product, 'id' ) ) . '</code></td></tr>';
+				echo '<tr><td>' . esc_html( self::value( $product, 'name' ) ) . '</td><td>' . esc_html( self::money( self::value( $price, 'amount' ), self::value( $price, 'currency' ) ) ) . '</td><td>' . esc_html( $billing ) . '</td><td>' . self::badge( self::value( $product, 'status' ) ) . '</td><td><code>' . esc_html( self::value( $product, 'id' ) ) . '</code></td></tr>';
 			}
-			echo '</tbody></table>';
+			echo '</tbody></table></div>';
 		}
 		$pagination = isset( $page['pagination'] ) && is_array( $page['pagination'] ) ? $page['pagination'] : array();
 		self::render_cursor_pagination( 'products', $pagination );
@@ -289,16 +488,17 @@ final class Bachs_Admin_Tools {
 		echo '<h2>' . esc_html__( 'Bachs subscriptions', 'bachs-woocommerce' ) . '</h2>';
 		echo '<p>' . esc_html__( 'These are Bachs subscriptions for the selected environment. This page does not create WooCommerce subscription orders or control product access.', 'bachs-woocommerce' ) . '</p>';
 		if ( empty( $items ) ) {
-			echo '<p>' . esc_html__( 'No subscriptions were returned for this page.', 'bachs-woocommerce' ) . '</p>';
+			echo '<p class="bachs-empty">' . esc_html__( 'No subscriptions yet.', 'bachs-woocommerce' ) . '</p>';
 			return;
 		}
-		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Customer', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Product', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Next billing', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Actions', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+		echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Customer', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Product', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Next billing', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Actions', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 		foreach ( $items as $item ) {
 			$customer = isset( $item['customer'] ) && is_array( $item['customer'] ) ? $item['customer'] : array();
 			$product = isset( $item['product'] ) && is_array( $item['product'] ) ? $item['product'] : array();
 			$can_cancel = in_array( self::value( $item, 'status' ), array( 'active', 'trialing', 'past_due', 'paused' ), true );
-			echo '<tr><td>' . esc_html( self::value( $customer, 'email' ) ) . '</td><td>' . esc_html( self::value( $product, 'name' ) ) . '</td><td>' . esc_html( self::value( $item, 'amount' ) . ' ' . self::value( $item, 'currency' ) ) . '</td><td>' . esc_html( self::value( $item, 'status' ) ) . '</td><td>' . esc_html( self::value( $item, 'next_billed_at' ) ) . '</td><td>';
+			echo '<tr><td>' . esc_html( self::value( $customer, 'email' ) ) . '</td><td>' . esc_html( self::value( $product, 'name' ) ) . '</td><td>' . esc_html( self::money( self::value( $item, 'amount' ), self::value( $item, 'currency' ) ) ) . '</td><td>' . self::badge( self::value( $item, 'status' ) ) . '</td><td>' . esc_html( self::when( self::value( $item, 'next_billed_at' ) ) ) . '</td><td>';
 			if ( $can_cancel && '' !== self::value( $item, 'id' ) ) {
+				echo '<details><summary>' . esc_html__( 'Cancel', 'bachs-woocommerce' ) . '</summary>';
 				self::form_start( 'subscriptions', 'cancel_subscription' );
 				echo '<input type="hidden" name="subscription_id" value="' . esc_attr( self::value( $item, 'id' ) ) . '">';
 				echo '<label><input type="checkbox" name="cancel_at_period_end" value="yes" checked> ' . esc_html__( 'At period end', 'bachs-woocommerce' ) . '</label> ';
@@ -306,10 +506,11 @@ final class Bachs_Admin_Tools {
 				echo '<label><input required type="checkbox" name="confirm_cancel" value="yes"> ' . esc_html__( 'Confirm cancellation', 'bachs-woocommerce' ) . '</label> ';
 				echo '<button class="button" type="submit">' . esc_html__( 'Cancel subscription', 'bachs-woocommerce' ) . '</button>';
 				self::form_close();
+				echo '</details>';
 			}
 			echo '</td></tr>';
 		}
-		echo '</tbody></table>';
+		echo '</tbody></table></div>';
 		$total = isset( $page['pagination']['total'] ) ? absint( $page['pagination']['total'] ) : ( isset( $page['total'] ) ? absint( $page['total'] ) : 0 );
 		self::render_offset_pagination( 'subscriptions', $offset, 25, $total );
 	}
@@ -321,15 +522,15 @@ final class Bachs_Admin_Tools {
 		$items = self::items( $page, array( 'items', 'disputes' ) );
 		echo '<h2>' . esc_html__( 'Bachs disputes', 'bachs-woocommerce' ) . '</h2>';
 		if ( empty( $items ) ) {
-			echo '<p>' . esc_html__( 'No disputes were returned for this page.', 'bachs-woocommerce' ) . '</p>';
+			echo '<p class="bachs-empty">' . esc_html__( 'No disputes. Nothing needs your attention.', 'bachs-woocommerce' ) . '</p>';
 		} else {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Reason', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Deadline', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Review', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Reason', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Deadline', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Review', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 			foreach ( $items as $item ) {
 				$id = self::value( $item, 'dispute_id' );
 				$detail_url = add_query_arg( array( 'page' => self::PAGE_SLUG, 'tab' => 'disputes', 'dispute_id' => $id ), admin_url( 'admin.php' ) );
-				echo '<tr><td><code>' . esc_html( $id ) . '</code></td><td>' . esc_html( self::value( $item, 'reason' ) ) . '</td><td>' . esc_html( self::value( $item, 'amount' ) . ' ' . self::value( $item, 'currency' ) ) . '</td><td>' . esc_html( self::value( $item, 'status' ) ) . '</td><td>' . esc_html( self::value( $item, 'response_deadline_at' ) ) . '</td><td><a class="button" href="' . esc_url( $detail_url ) . '">' . esc_html__( 'Review evidence', 'bachs-woocommerce' ) . '</a></td></tr>';
+				echo '<tr><td><code>' . esc_html( $id ) . '</code></td><td>' . esc_html( ucfirst( str_replace( '_', ' ', self::value( $item, 'reason' ) ) ) ) . '</td><td>' . esc_html( self::money( self::value( $item, 'amount' ), self::value( $item, 'currency' ) ) ) . '</td><td>' . self::badge( self::value( $item, 'status' ) ) . '</td><td>' . esc_html( self::when( self::value( $item, 'response_deadline_at' ) ) ) . '</td><td><a class="button" href="' . esc_url( $detail_url ) . '">' . esc_html__( 'Review evidence', 'bachs-woocommerce' ) . '</a></td></tr>';
 			}
-			echo '</tbody></table>';
+			echo '</tbody></table></div>';
 		}
 		self::render_offset_pagination( 'disputes', $offset, 25, isset( $page['total'] ) ? absint( $page['total'] ) : 0 );
 
@@ -365,22 +566,37 @@ final class Bachs_Admin_Tools {
 			'notes' => __( 'Additional notes', 'bachs-woocommerce' ),
 		);
 		echo '<h2>' . esc_html__( 'Evidence for dispute', 'bachs-woocommerce' ) . ' <code>' . esc_html( $dispute_id ) . '</code></h2>';
-		$uploaded = get_transient( self::dispute_upload_transient_key( $dispute_id ) );
-		if ( is_array( $uploaded ) && isset( $uploaded['document_id'] ) ) {
-			echo '<div class="notice notice-info inline"><p>' . esc_html__( 'Uploaded document ID. Copy it into the matching evidence field below before saving:', 'bachs-woocommerce' ) . ' <code>' . esc_html( $uploaded['document_id'] ) . '</code></p></div>';
-		}
 		echo '<h3>' . esc_html__( 'Upload supporting document', 'bachs-woocommerce' ) . '</h3><p>' . esc_html__( 'Accepted formats: PDF, JPEG, PNG, and GIF. Maximum file size: 10 MB. The file is sent to Bachs and is not added to the WordPress media library.', 'bachs-woocommerce' ) . '</p>';
 		self::form_start( 'disputes', 'upload_dispute_document' );
-		echo '<input type="hidden" name="dispute_id" value="' . esc_attr( $dispute_id ) . '"><p><label for="bachs-dispute-document">' . esc_html__( 'Supporting document', 'bachs-woocommerce' ) . '</label> <input required type="file" id="bachs-dispute-document" name="document" accept=".pdf,.jpg,.jpeg,.png,.gif,application/pdf,image/jpeg,image/png,image/gif"></p>';
+		echo '<input type="hidden" name="dispute_id" value="' . esc_attr( $dispute_id ) . '"><p><label for="bachs-dispute-document">' . esc_html__( 'Supporting document', 'bachs-woocommerce' ) . '</label> <input required type="file" id="bachs-dispute-document" name="document" accept=".pdf,.jpg,.jpeg,.png,.gif,application/pdf,image/jpeg,image/png,image/gif"></p><p><label for="bachs-dispute-field">' . esc_html__( 'What does it show?', 'bachs-woocommerce' ) . '</label> <select id="bachs-dispute-field" name="evidence_field">';
+		foreach ( self::attachment_fields() as $key => $label ) {
+			echo '<option value="' . esc_attr( $key ) . '">' . esc_html( $label ) . '</option>';
+		}
+		echo '</select></p>';
 		self::form_end( __( 'Upload document', 'bachs-woocommerce' ) );
+		$order     = Bachs_Dispute_Evidence::find_order( array( 'dispute_id' => $dispute_id ) + $dispute, Bachs_Settings::environment() );
+		$suggested = $order ? array_diff_key( Bachs_Dispute_Evidence::from_order( $order ), array_filter( $evidence ) ) : array();
+		if ( $suggested ) {
+			/* translators: %s: order number. */
+			echo '<div class="notice notice-info inline"><p>' . esc_html( sprintf( __( 'Empty fields were filled in from order #%s and are marked below. Check them, then choose Save evidence. Bachs does not have them until you save.', 'bachs-woocommerce' ), $order->get_order_number() ) ) . '</p></div>';
+		}
 		self::form_start( 'disputes', 'save_dispute_evidence' );
 		echo '<input type="hidden" name="dispute_id" value="' . esc_attr( $dispute_id ) . '"><table class="form-table">';
 		foreach ( $fields as $key => $label ) {
 			$value = isset( $evidence[ $key ] ) && is_scalar( $evidence[ $key ] ) ? (string) $evidence[ $key ] : '';
-			echo '<tr><th><label for="bachs-evidence-' . esc_attr( $key ) . '">' . esc_html( $label ) . '</label></th><td><textarea class="large-text" rows="2" maxlength="5000" id="bachs-evidence-' . esc_attr( $key ) . '" name="evidence[' . esc_attr( $key ) . ']">' . esc_textarea( $value ) . '</textarea></td></tr>';
+			$mark  = '';
+			if ( isset( $suggested[ $key ] ) ) {
+				$value = $suggested[ $key ];
+				$mark  = '<p class="description">' . esc_html__( 'From the order, not saved yet', 'bachs-woocommerce' ) . '</p>';
+			}
+			echo '<tr><th><label for="bachs-evidence-' . esc_attr( $key ) . '">' . esc_html( $label ) . '</label>' . $mark . '</th><td><textarea class="large-text" rows="' . esc_attr( min( 8, max( 2, substr_count( $value, "\n" ) + 1 ) ) ) . '" maxlength="5000" id="bachs-evidence-' . esc_attr( $key ) . '" name="evidence[' . esc_attr( $key ) . ']">' . esc_textarea( $value ) . '</textarea></td></tr>';
 		}
 		echo '</table>';
-		self::form_end( __( 'Save evidence', 'bachs-woocommerce' ) );
+		self::form_end( __( 'Save evidence', 'bachs-woocommerce' ), $suggested ? 'button button-primary' : 'button button-secondary' );
+		if ( ! array_filter( $evidence ) ) {
+			echo '<p class="description">' . esc_html__( 'Save your evidence first. You can submit the response after that.', 'bachs-woocommerce' ) . '</p>';
+			return;
+		}
 		self::form_start( 'disputes', 'submit_dispute' );
 		echo '<input type="hidden" name="dispute_id" value="' . esc_attr( $dispute_id ) . '"><p><label><input required type="checkbox" name="confirm_submit" value="yes"> ' . esc_html__( 'I have reviewed this response and want to submit it to Bachs. Submission may be final.', 'bachs-woocommerce' ) . '</label></p>';
 		self::form_end( __( 'Submit dispute response', 'bachs-woocommerce' ), 'button button-primary' );
@@ -388,30 +604,38 @@ final class Bachs_Admin_Tools {
 
 	/** Render balances, approved destinations, and payout history. */
 	private static function render_payouts( $api ) {
-		$balances = $api->get_balances();
+		$balances = self::read( array( $api, 'get_balances' ) );
 		$destination_offset = isset( $_GET['destination_offset'] ) ? absint( wp_unslash( $_GET['destination_offset'] ) ) : 0;
 		$payout_offset = isset( $_GET['offset'] ) ? absint( wp_unslash( $_GET['offset'] ) ) : 0;
-		$destinations_page = $api->list_payout_destinations( array( 'limit' => 50, 'offset' => $destination_offset ) );
-		$payouts_page = $api->list_payouts( array( 'limit' => 25, 'offset' => $payout_offset ) );
+		$destinations_page = self::read( static function () use ( $api, $destination_offset ) { return $api->list_payout_destinations( array( 'limit' => 50, 'offset' => $destination_offset ) ); } );
+		$payouts_page = self::read( static function () use ( $api, $payout_offset ) { return $api->list_payouts( array( 'limit' => 25, 'offset' => $payout_offset ) ); } );
 		$balance_items = self::items( $balances, array( 'balances', 'items' ) );
 		$destinations = self::items( $destinations_page, array( 'destinations', 'items' ) );
 		$payouts = self::items( $payouts_page, array( 'items', 'payouts' ) );
 		echo '<h2>' . esc_html__( 'Balances', 'bachs-woocommerce' ) . '</h2>';
 		if ( empty( $balance_items ) ) {
-			echo '<p>' . esc_html__( 'No balance buckets were returned.', 'bachs-woocommerce' ) . '</p>';
+			echo '<p class="bachs-empty">' . esc_html__( 'No balances to show yet.', 'bachs-woocommerce' ) . '</p>';
 		} else {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Currency', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Available', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Pending', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-balances">';
 			foreach ( $balance_items as $balance ) {
-				echo '<tr><td>' . esc_html( self::value( $balance, 'currency' ) ) . '</td><td>' . esc_html( self::value( $balance, 'available_balance' ) ) . '</td><td>' . esc_html( self::value( $balance, 'pending_balance' ) ) . '</td></tr>';
+				$currency = self::value( $balance, 'currency' );
+				echo '<div class="bachs-card"><p>' . esc_html__( 'Available', 'bachs-woocommerce' ) . '</p><div class="bachs-balances__amount">' . esc_html( self::money( self::value( $balance, 'available_balance' ), $currency ) ) . '</div>';
+				/* translators: %s: amount. */
+				echo '<p>' . esc_html( sprintf( __( '%s pending', 'bachs-woocommerce' ), self::money( self::value( $balance, 'pending_balance' ), $currency ) ) ) . '</p>';
+				if ( (float) self::value( $balance, 'reserve_balance' ) > 0 ) {
+					/* translators: %s: amount. */
+					echo '<p>' . esc_html( sprintf( __( '%s held in reserve', 'bachs-woocommerce' ), self::money( self::value( $balance, 'reserve_balance' ), $currency ) ) ) . '</p>';
+				}
+				echo '</div>';
 			}
-			echo '</tbody></table>';
+			echo '</div>';
 		}
 		self::render_payout_schedules( $api, $balance_items );
 
 		echo '<h2>' . esc_html__( 'Payout destinations', 'bachs-woocommerce' ) . '</h2>';
 		$usable_destinations = array();
 		if ( ! empty( $destinations ) ) {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Destination', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Currency', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Usable', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Destination', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Currency', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Usable', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 			foreach ( $destinations as $destination ) {
 				$name = self::value( $destination, 'name' );
 				if ( '' === $name ) {
@@ -421,9 +645,9 @@ final class Bachs_Admin_Tools {
 				if ( $usable && '' !== self::value( $destination, 'id' ) ) {
 					$usable_destinations[] = $destination;
 				}
-				echo '<tr><td>' . esc_html( $name . ' (' . self::value( $destination, 'id' ) . ')' ) . '</td><td>' . esc_html( self::value( $destination, 'currency' ) ) . '</td><td>' . esc_html( self::value( $destination, 'status' ) ) . '</td><td>' . esc_html( $usable ? __( 'Yes', 'bachs-woocommerce' ) : __( 'No', 'bachs-woocommerce' ) ) . '</td></tr>';
+				echo '<tr><td>' . esc_html( $name . ' (' . self::value( $destination, 'id' ) . ')' ) . '</td><td>' . esc_html( self::value( $destination, 'currency' ) ) . '</td><td>' . self::badge( self::value( $destination, 'status' ) ) . '</td><td>' . esc_html( $usable ? __( 'Yes', 'bachs-woocommerce' ) : __( 'No', 'bachs-woocommerce' ) ) . '</td></tr>';
 			}
-			echo '</tbody></table>';
+			echo '</tbody></table></div>';
 		} else {
 			echo '<p>' . esc_html__( 'No payout destinations were returned. Add and approve a destination in your Bachs account before creating a payout.', 'bachs-woocommerce' ) . '</p>';
 		}
@@ -437,9 +661,11 @@ final class Bachs_Admin_Tools {
 			$pending = get_transient( self::payout_operation_transient_key() );
 			if ( is_array( $pending ) && isset( $pending['environment'], $pending['payload'] ) && Bachs_Settings::environment() === $pending['environment'] ) {
 				$reference = self::value( $pending['payload'], 'reference' );
-				$reconciled = $api->list_payouts( array( 'limit' => 1, 'offset' => 0, 'reference' => $reference ) );
-				$known_payouts = self::items( $reconciled, array( 'items' ) );
+				$reconciled = self::read( static function () use ( $api, $reference ) { return $api->list_payouts( array( 'limit' => 1, 'offset' => 0, 'reference' => $reference ) ); } );
+				$known_payouts = array_filter( self::items( $reconciled, array( 'items' ) ), static function ( $payout ) use ( $reference ) { return $reference === self::value( $payout, 'reference' ); } );
+				$known_payouts = array_values( $known_payouts );
 				if ( ! empty( $known_payouts ) ) {
+					delete_transient( self::payout_operation_transient_key() );
 					echo '<div class="notice notice-info inline"><p>' . esc_html__( 'Bachs already has a payout with the saved reference. Its latest status is:', 'bachs-woocommerce' ) . ' <strong>' . esc_html( self::value( $known_payouts[0], 'status' ) ) . '</strong></p></div>';
 				} else {
 					echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'A payout request may have reached Bachs without a response. Check the recent payout history, then use this retry control to repeat the exact saved request with its original idempotency key.', 'bachs-woocommerce' ) . ' <code>' . esc_html( $reference ) . '</code></p>';
@@ -467,28 +693,30 @@ final class Bachs_Admin_Tools {
 
 		echo '<h2>' . esc_html__( 'Recent payouts', 'bachs-woocommerce' ) . '</h2>';
 		if ( empty( $payouts ) ) {
-			echo '<p>' . esc_html__( 'No payouts were returned for this page.', 'bachs-woocommerce' ) . '</p>';
+			echo '<p class="bachs-empty">' . esc_html__( 'No payouts yet.', 'bachs-woocommerce' ) . '</p>';
 		} else {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Created', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'ID', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Reference', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Amount', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Created', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 			foreach ( $payouts as $payout ) {
-				echo '<tr><td><code>' . esc_html( self::value( $payout, 'id' ) ) . '</code></td><td>' . esc_html( self::value( $payout, 'amount' ) . ' ' . self::value( $payout, 'currency' ) ) . '</td><td>' . esc_html( self::value( $payout, 'status' ) ) . '</td><td>' . esc_html( self::value( $payout, 'created_at' ) ) . '</td></tr>';
+				echo '<tr><td><code>' . esc_html( self::value( $payout, 'id' ) ) . '</code></td><td>' . esc_html( self::value( $payout, 'reference' ) ) . '</td><td>' . esc_html( self::money( self::value( $payout, 'amount' ), self::value( $payout, 'currency' ) ) ) . '</td><td>' . self::badge( self::value( $payout, 'status' ) ) . '</td><td>' . esc_html( self::when( self::value( $payout, 'created_at' ) ) ) . '</td></tr>';
 			}
-			echo '</tbody></table>';
+			echo '</tbody></table></div>';
 		}
 		self::render_offset_pagination( 'payouts', $payout_offset, 25, isset( $payouts_page['total'] ) ? absint( $payouts_page['total'] ) : 0 );
 	}
 
 	/** Show and edit each balance currency's automatic payout schedule. */
 	private static function render_payout_schedules( $api, $balance_items ) {
-		$schedules_response = $api->get_payout_schedule();
+		echo '<h2>' . esc_html__( 'Automatic payout schedules', 'bachs-woocommerce' ) . '</h2>';
+		echo '<p>' . esc_html__( 'Schedules can automatically send eligible settled customer collections to the account’s default payout destination. A saved schedule controls when Bachs starts a payout; it does not guarantee bank or wallet delivery time. Editing one currency leaves other currencies unchanged.', 'bachs-woocommerce' ) . '</p>';
+		$schedules_response = self::read( array( $api, 'get_payout_schedule' ) );
 		$schedules = isset( $schedules_response['schedule_by_currency'] ) && is_array( $schedules_response['schedule_by_currency'] )
 			? $schedules_response['schedule_by_currency']
 			: array();
-
-		echo '<h2>' . esc_html__( 'Automatic payout schedules', 'bachs-woocommerce' ) . '</h2>';
-		echo '<p>' . esc_html__( 'Schedules can automatically send eligible settled customer collections to the account’s default payout destination. A saved schedule controls when Bachs starts a payout; it does not guarantee bank or wallet delivery time. Editing one currency leaves other currencies unchanged.', 'bachs-woocommerce' ) . '</p>';
+		if ( null === $schedules_response ) {
+			return;
+		}
 		if ( ! empty( $schedules ) ) {
-			echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Currency', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Interval', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Next run (UTC)', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Minimum balance', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Currency', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Interval', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Next run', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Minimum balance', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Status', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 			foreach ( $schedules as $currency => $schedule ) {
 				if ( ! is_array( $schedule ) || ! preg_match( '/^[A-Z0-9_]{3,10}$/', (string) $currency ) ) {
 					continue;
@@ -509,13 +737,13 @@ final class Bachs_Admin_Tools {
 				if ( '' === $status ) {
 					$status = 'manual' === $interval ? __( 'Automatic payouts off', 'bachs-woocommerce' ) : __( 'Enabled', 'bachs-woocommerce' );
 				}
-				$row_details = '' !== $next_run ? $next_run : __( 'Not scheduled', 'bachs-woocommerce' );
+				$row_details = '' !== $next_run ? self::when( $next_run ) : __( 'Not scheduled', 'bachs-woocommerce' );
 				if ( ! empty( $days ) ) {
-					$row_details .= ' (' . implode( ', ', $days ) . ')';
+					$row_details .= ' (' . implode( ', ', array_map( 'ucfirst', array_map( 'strval', $days ) ) ) . ')';
 				}
-				echo '<tr><td>' . esc_html( $currency . $details ) . '</td><td>' . esc_html( $interval ) . '</td><td>' . esc_html( $row_details ) . '</td><td>' . esc_html( $minimum ) . '</td><td>' . esc_html( $status ) . '</td></tr>';
+				echo '<tr><td>' . esc_html( $currency . $details ) . '</td><td>' . esc_html( ucfirst( $interval ) ) . '</td><td>' . esc_html( $row_details ) . '</td><td>' . esc_html( '' === $minimum ? '—' : self::money( $minimum, $currency ) ) . '</td><td>' . esc_html( $status ) . '</td></tr>';
 			}
-			echo '</tbody></table>';
+			echo '</tbody></table></div>';
 		} else {
 			echo '<p>' . esc_html__( 'No automatic payout schedules are configured.', 'bachs-woocommerce' ) . '</p>';
 		}
@@ -539,38 +767,43 @@ final class Bachs_Admin_Tools {
 		foreach ( array( 'manual' => __( 'Manual (turn automatic payouts off)', 'bachs-woocommerce' ), 'instant' => __( 'Instant after settlement', 'bachs-woocommerce' ), 'daily' => __( 'Daily', 'bachs-woocommerce' ), 'weekly' => __( 'Weekly', 'bachs-woocommerce' ), 'monthly' => __( 'Monthly', 'bachs-woocommerce' ) ) as $value => $label ) {
 			echo '<option value="' . esc_attr( $value ) . '">' . esc_html( $label ) . '</option>';
 		}
-		echo '</select></td></tr><tr><th><label for="bachs-schedule-hour">' . esc_html__( 'Run hour (UTC)', 'bachs-woocommerce' ) . '</label></th><td><input type="number" min="0" max="23" value="10" id="bachs-schedule-hour" name="anchor_hour_utc"></td></tr><tr><th>' . esc_html__( 'Weekly days', 'bachs-woocommerce' ) . '</th><td>';
+		echo '</select></td></tr><tr data-bachs-intervals="daily weekly monthly"><th><label for="bachs-schedule-hour">' . esc_html__( 'Run hour (UTC)', 'bachs-woocommerce' ) . '</label></th><td><input type="number" min="0" max="23" value="10" id="bachs-schedule-hour" name="anchor_hour_utc"></td></tr><tr data-bachs-intervals="weekly"><th>' . esc_html__( 'Weekly days', 'bachs-woocommerce' ) . '</th><td>';
 		foreach ( array( 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday' ) as $day ) {
-			echo '<label style="display:inline-block;margin:0 10px 5px 0"><input type="checkbox" name="weekly_days[]" value="' . esc_attr( $day ) . '"> ' . esc_html( ucfirst( $day ) ) . '</label>';
+			echo '<label class="bachs-choice"><input type="checkbox" name="weekly_days[]" value="' . esc_attr( $day ) . '"> ' . esc_html( ucfirst( $day ) ) . '</label>';
 		}
-		echo '</td></tr><tr><th><label for="bachs-schedule-monthly-days">' . esc_html__( 'Monthly days', 'bachs-woocommerce' ) . '</label></th><td><input type="text" class="regular-text" id="bachs-schedule-monthly-days" name="monthly_days" value="1"><p class="description">' . esc_html__( 'Comma-separated dates from 1 to 31, for example 1,15. Dates beyond a short month run on its last day.', 'bachs-woocommerce' ) . '</p></td></tr><tr><th><label for="bachs-schedule-minimum">' . esc_html__( 'Minimum amount', 'bachs-woocommerce' ) . '</label></th><td><input type="text" inputmode="decimal" pattern="[0-9]+(\\.[0-9]{1,6})?" id="bachs-schedule-minimum" name="minimum_amount"><p class="description">' . esc_html__( 'Optional floor in the balance currency. Below this eligible total, Bachs waits for a later run.', 'bachs-woocommerce' ) . '</p></td></tr></table>';
+		echo '</td></tr><tr data-bachs-intervals="monthly"><th><label for="bachs-schedule-monthly-days">' . esc_html__( 'Monthly days', 'bachs-woocommerce' ) . '</label></th><td><input type="text" class="regular-text" id="bachs-schedule-monthly-days" name="monthly_days" value="1"><p class="description">' . esc_html__( 'Comma-separated dates from 1 to 31, for example 1,15. Dates beyond a short month run on its last day.', 'bachs-woocommerce' ) . '</p></td></tr><tr data-bachs-intervals="instant daily weekly monthly"><th><label for="bachs-schedule-minimum">' . esc_html__( 'Minimum amount', 'bachs-woocommerce' ) . '</label></th><td><input type="text" inputmode="decimal" pattern="[0-9]+(\\.[0-9]{1,6})?" id="bachs-schedule-minimum" name="minimum_amount"><p class="description">' . esc_html__( 'Optional floor in the balance currency. Below this eligible total, Bachs waits for a later run.', 'bachs-woocommerce' ) . '</p></td></tr></table>';
 		echo '<p><label><input required type="checkbox" name="confirm_schedule" value="yes"> ' . esc_html__( 'I understand this changes the automatic payout schedule for the selected Bachs balance currency.', 'bachs-woocommerce' ) . '</label></p>';
 		self::form_end( __( 'Save payout schedule', 'bachs-woocommerce' ), 'button button-primary' );
 	}
 
 	/** Show the merchant's stored virtual account and a create/retrieve control. */
 	private static function render_virtual_account( $api ) {
-		$state = get_option( self::STATE_OPTION, array() );
-		if ( ! is_array( $state ) ) {
-			$state = array();
-		}
-		$env = Bachs_Settings::environment();
-		$id = isset( $state['virtual_accounts'][ $env ] ) ? sanitize_text_field( $state['virtual_accounts'][ $env ] ) : '';
 		echo '<h2>' . esc_html__( 'NGN virtual account', 'bachs-woocommerce' ) . '</h2>';
 		echo '<p>' . esc_html__( 'Bachs issues one fixed NGN account for the merchant account in the selected environment. It is shared by your Bachs customers; it is not a separate account for each WooCommerce customer.', 'bachs-woocommerce' ) . '</p>';
-		if ( '' !== $id ) {
-			$account = $api->retrieve_virtual_account( $id );
-			echo '<table class="widefat striped"><tbody>';
-			foreach ( array( 'account_name' => __( 'Account name', 'bachs-woocommerce' ), 'account_number' => __( 'Account number', 'bachs-woocommerce' ), 'bank_name' => __( 'Bank', 'bachs-woocommerce' ), 'currency' => __( 'Currency', 'bachs-woocommerce' ), 'status' => __( 'Status', 'bachs-woocommerce' ) ) as $key => $label ) {
-				echo '<tr><th>' . esc_html( $label ) . '</th><td>' . esc_html( self::value( $account, $key ) ) . '</td></tr>';
+		try {
+			$account = $api->retrieve_virtual_account( 'NGN' );
+		} catch ( Bachs_Api_Exception $exception ) {
+			if ( 404 !== $exception->get_http_status() ) {
+				throw $exception;
 			}
-			echo '</tbody></table>';
-		} else {
-			echo '<p>' . esc_html__( 'No virtual account ID is stored for this environment. Creating the account is safe to repeat: Bachs returns the existing NGN account if one has already been issued.', 'bachs-woocommerce' ) . '</p>';
+			$account = array();
 		}
+		if ( ! empty( $account['id'] ) ) {
+			echo '<div class="bachs-table-wrap"><table class="widefat striped"><tbody>';
+			foreach ( array( 'account_name' => __( 'Account name', 'bachs-woocommerce' ), 'account_number' => __( 'Account number', 'bachs-woocommerce' ), 'bank_name' => __( 'Bank', 'bachs-woocommerce' ), 'currency' => __( 'Currency', 'bachs-woocommerce' ), 'status' => __( 'Status', 'bachs-woocommerce' ) ) as $key => $label ) {
+				echo '<tr><th>' . esc_html( $label ) . '</th><td>' . ( 'status' === $key ? self::badge( self::value( $account, $key ) ) : esc_html( self::value( $account, $key ) ) ) . '</td></tr>';
+			}
+			echo '</tbody></table></div>';
+		} else {
+			echo '<p>' . esc_html__( 'You do not have an NGN account number in this environment yet.', 'bachs-woocommerce' ) . '</p>';
+		}
+		if ( ! empty( $account['id'] ) ) {
+			return;
+		}
+
 		self::form_start( 'virtual', 'create_virtual_account' );
-		echo '<p><label><input required type="checkbox" name="confirm_virtual_account" value="yes"> ' . esc_html__( 'I understand this issues or retrieves the merchant account number for the selected environment.', 'bachs-woocommerce' ) . '</label></p>';
-		self::form_end( __( 'Create or retrieve NGN account', 'bachs-woocommerce' ) );
+		echo '<p><label><input required type="checkbox" name="confirm_virtual_account" value="yes"> ' . esc_html__( 'I understand this creates one permanent account number for my business for the selected environment.', 'bachs-woocommerce' ) . '</label></p>';
+		self::form_end( __( 'Create NGN account', 'bachs-woocommerce' ) );
 	}
 
 	/** Render and update Bachs checkout payment-method settings. */
@@ -584,7 +817,7 @@ final class Bachs_Admin_Tools {
 			return;
 		}
 		self::form_start( 'checkout', 'save_checkout_settings' );
-		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Payment method', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Enabled', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Currencies', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
+		echo '<div class="bachs-table-wrap"><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Payment method', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Enabled', 'bachs-woocommerce' ) . '</th><th>' . esc_html__( 'Currencies', 'bachs-woocommerce' ) . '</th></tr></thead><tbody>';
 		foreach ( $methods as $method => $config ) {
 			if ( ! is_array( $config ) || ! preg_match( '/^[A-Z0-9_]{1,64}$/', (string) $method ) ) {
 				continue;
@@ -596,12 +829,12 @@ final class Bachs_Admin_Tools {
 					if ( ! preg_match( '/^[A-Z0-9_]{1,64}$/', (string) $currency ) ) {
 						continue;
 					}
-					echo '<label style="display:inline-block;margin:0 10px 5px 0"><input type="checkbox" name="methods[' . esc_attr( $method ) . '][currencies][' . esc_attr( $currency ) . ']" value="yes" ' . checked( true === $currency_enabled, true, false ) . '> ' . esc_html( $currency ) . '</label>';
+					echo '<label class="bachs-choice"><input type="checkbox" name="methods[' . esc_attr( $method ) . '][currencies][' . esc_attr( $currency ) . ']" value="yes" ' . checked( true === $currency_enabled, true, false ) . '> ' . esc_html( $currency ) . '</label>';
 				}
 			}
 			echo '</td></tr>';
 		}
-		echo '</tbody></table><p><label for="bachs-fee-preference">' . esc_html__( 'Fee preference', 'bachs-woocommerce' ) . '</label> <select id="bachs-fee-preference" name="fee_preference">';
+		echo '</tbody></table></div><p><label for="bachs-fee-preference">' . esc_html__( 'Fee preference', 'bachs-woocommerce' ) . '</label> <select id="bachs-fee-preference" name="fee_preference">';
 		$fee = isset( $settings['fee_preference'] ) ? sanitize_key( $settings['fee_preference'] ) : 'org_pays';
 		foreach ( array( 'org_pays' => __( 'Organization pays', 'bachs-woocommerce' ), 'customer_pays' => __( 'Customer pays', 'bachs-woocommerce' ) ) as $value => $label ) {
 			echo '<option value="' . esc_attr( $value ) . '" ' . selected( $fee, $value, false ) . '>' . esc_html( $label ) . '</option>';
@@ -633,12 +866,12 @@ final class Bachs_Admin_Tools {
 		$amount = self::post_decimal( 'amount' );
 		$reference = self::post_text( 'reference', 80 );
 		if ( '' === $name || ! preg_match( '/^[A-Z]{3}$/', $currency ) || false === $amount || ! self::is_positive_decimal( $amount ) || ! preg_match( '/^[A-Za-z0-9_-]{1,80}$/', $reference ) ) {
-			throw new InvalidArgumentException( 'Invalid product values.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid product values.', 'bachs-woocommerce' ) );
 		}
 		$state = get_option( self::STATE_OPTION, array() );
 		$references = isset( $state['product_references'][ Bachs_Settings::environment() ] ) && is_array( $state['product_references'][ Bachs_Settings::environment() ] ) ? $state['product_references'][ Bachs_Settings::environment() ] : array();
 		if ( isset( $references[ $reference ] ) ) {
-			throw new InvalidArgumentException( 'Product reference already exists.' );
+			throw new InvalidArgumentException( esc_html__( 'Product reference already exists.', 'bachs-woocommerce' ) );
 		}
 		$payload = array(
 			'name'  => $name,
@@ -651,11 +884,11 @@ final class Bachs_Admin_Tools {
 		$interval = self::post_text( 'interval', 16 );
 		if ( '' !== $interval ) {
 			if ( ! in_array( $interval, array( 'day', 'week', 'month', 'year' ), true ) ) {
-				throw new InvalidArgumentException( 'Invalid billing interval.' );
+				throw new InvalidArgumentException( esc_html__( 'Invalid billing interval.', 'bachs-woocommerce' ) );
 			}
 			$frequency = isset( $_POST['frequency'] ) ? absint( wp_unslash( $_POST['frequency'] ) ) : 0;
 			if ( $frequency < 1 || $frequency > 12 ) {
-				throw new InvalidArgumentException( 'Invalid billing frequency.' );
+				throw new InvalidArgumentException( esc_html__( 'Invalid billing frequency.', 'bachs-woocommerce' ) );
 			}
 			$payload['billing_cycle'] = array( 'interval' => $interval, 'frequency' => $frequency );
 		}
@@ -663,30 +896,52 @@ final class Bachs_Admin_Tools {
 		$pending = get_transient( self::product_operation_transient_key() );
 		if ( is_array( $pending ) && isset( $pending['environment'], $pending['payload'], $pending['reference'], $pending['idempotency_key'] ) && Bachs_Settings::environment() === $pending['environment'] ) {
 			if ( $reference !== $pending['reference'] || $payload !== $pending['payload'] ) {
-				throw new InvalidArgumentException( 'An uncertain product request is already saved. Retry it exactly before starting another product.' );
+				throw new InvalidArgumentException( esc_html__( 'An uncertain product request is already saved. Retry it exactly before starting another product.', 'bachs-woocommerce' ) );
 			}
 			$key = $pending['idempotency_key'];
 		} else {
 			set_transient( self::product_operation_transient_key(), array( 'environment' => Bachs_Settings::environment(), 'reference' => $reference, 'payload' => $payload, 'idempotency_key' => $key ), DAY_IN_SECONDS );
 		}
-		$product = $api->create_product( $payload, $key );
+		$product = self::send_operation( static function () use ( $api, $payload, $key ) { return $api->create_product( $payload, $key ); }, self::product_operation_transient_key() );
 		self::complete_product_operation( $product, $reference );
+	}
+
+	/**
+	 * Send a write whose retry details are saved, and forget them once refused.
+	 *
+	 * Only an unknown outcome needs the saved request. Keeping it after a refusal
+	 * would block the manager from sending a corrected one.
+	 *
+	 * @param callable $send API call.
+	 * @param string   $transient Saved operation key.
+	 * @return array
+	 * @throws Bachs_Api_Exception When the API request fails.
+	 */
+	private static function send_operation( $send, $transient ) {
+		try {
+			return $send();
+		} catch ( Bachs_Api_Exception $exception ) {
+			if ( $exception->is_definitive_rejection() ) {
+				delete_transient( $transient );
+			}
+			throw $exception;
+		}
 	}
 
 	/** Retry an uncertain product write using the exact saved payload and key. */
 	private static function handle_retry_product( $api ) {
 		$operation = get_transient( self::product_operation_transient_key() );
 		if ( ! is_array( $operation ) || ! isset( $operation['environment'], $operation['payload'], $operation['reference'], $operation['idempotency_key'] ) || Bachs_Settings::environment() !== $operation['environment'] ) {
-			throw new InvalidArgumentException( 'No matching product operation is available to retry.' );
+			throw new InvalidArgumentException( esc_html__( 'No matching product operation is available to retry.', 'bachs-woocommerce' ) );
 		}
-		$product = $api->create_product( $operation['payload'], $operation['idempotency_key'] );
+		$product = self::send_operation( static function () use ( $api, $operation ) { return $api->create_product( $operation['payload'], $operation['idempotency_key'] ); }, self::product_operation_transient_key() );
 		self::complete_product_operation( $product, $operation['reference'] );
 	}
 
 	/** Cancel a Bachs subscription with an explicit timing choice. */
 	private static function handle_cancel_subscription( $api ) {
 		if ( ! isset( $_POST['confirm_cancel'] ) || 'yes' !== wp_unslash( $_POST['confirm_cancel'] ) ) {
-			throw new InvalidArgumentException( 'Subscription cancellation was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Subscription cancellation was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$id = self::post_identifier( 'subscription_id' );
 		$payload = array(
@@ -715,7 +970,7 @@ final class Bachs_Admin_Tools {
 			}
 		}
 		if ( empty( $payload ) ) {
-			throw new InvalidArgumentException( 'No evidence fields were supplied.' );
+			throw new InvalidArgumentException( esc_html__( 'No evidence fields were supplied.', 'bachs-woocommerce' ) );
 		}
 		$api->update_dispute_evidence( $id, $payload );
 	}
@@ -723,17 +978,21 @@ final class Bachs_Admin_Tools {
 	/** Validate and forward one uploaded document without retaining it in WordPress. */
 	private static function handle_upload_dispute_document( $api ) {
 		$id = self::post_identifier( 'dispute_id' );
+		$field = self::post_text( 'evidence_field', 64 );
+		if ( ! array_key_exists( $field, self::attachment_fields() ) ) {
+			throw new InvalidArgumentException( esc_html__( 'Choose what the document shows.', 'bachs-woocommerce' ) );
+		}
 		if ( ! isset( $_FILES['document'] ) || ! is_array( $_FILES['document'] ) ) {
-			throw new InvalidArgumentException( 'Missing dispute document.' );
+			throw new InvalidArgumentException( esc_html__( 'Missing dispute document.', 'bachs-woocommerce' ) );
 		}
 		$file = $_FILES['document'];
 		if ( ! isset( $file['error'], $file['tmp_name'], $file['name'], $file['size'] ) || ! is_scalar( $file['error'] ) || ! is_string( $file['tmp_name'] ) || ! is_string( $file['name'] ) || ! is_numeric( $file['size'] ) || UPLOAD_ERR_OK !== (int) $file['error'] || ! is_uploaded_file( $file['tmp_name'] ) ) {
-			throw new InvalidArgumentException( 'The dispute document upload failed.' );
+			throw new InvalidArgumentException( esc_html__( 'The dispute document upload failed.', 'bachs-woocommerce' ) );
 		}
 		$size = (int) $file['size'];
 		$max_size = defined( 'MB_IN_BYTES' ) ? 10 * MB_IN_BYTES : 10485760;
 		if ( $size < 1 || $size > $max_size || ! is_readable( $file['tmp_name'] ) ) {
-			throw new InvalidArgumentException( 'The dispute document is empty or too large.' );
+			throw new InvalidArgumentException( esc_html__( 'The dispute document is empty or too large.', 'bachs-woocommerce' ) );
 		}
 		$filename = sanitize_file_name( wp_basename( (string) $file['name'] ) );
 		$mimes = array(
@@ -744,7 +1003,7 @@ final class Bachs_Admin_Tools {
 		);
 		$detected = wp_check_filetype_and_ext( $file['tmp_name'], $filename, $mimes );
 		if ( empty( $detected['type'] ) || ! in_array( $detected['type'], array_values( $mimes ), true ) ) {
-			throw new InvalidArgumentException( 'The dispute document type is not allowed.' );
+			throw new InvalidArgumentException( esc_html__( 'The dispute document type is not allowed.', 'bachs-woocommerce' ) );
 		}
 		if ( function_exists( 'finfo_open' ) ) {
 			$finfo = finfo_open( FILEINFO_MIME_TYPE );
@@ -753,28 +1012,24 @@ final class Bachs_Admin_Tools {
 				finfo_close( $finfo );
 			}
 			if ( ! is_string( $actual_mime ) || $actual_mime !== $detected['type'] ) {
-				throw new InvalidArgumentException( 'The uploaded file content does not match its file type.' );
+				throw new InvalidArgumentException( esc_html__( 'The uploaded file content does not match its file type.', 'bachs-woocommerce' ) );
 			}
 		}
 		$contents = file_get_contents( $file['tmp_name'] );
 		if ( ! is_string( $contents ) || strlen( $contents ) !== $size ) {
-			throw new InvalidArgumentException( 'The dispute document could not be read.' );
+			throw new InvalidArgumentException( esc_html__( 'The dispute document could not be read.', 'bachs-woocommerce' ) );
 		}
 		$uploaded = $api->upload_dispute_document( $filename, $detected['type'], $contents );
 		if ( empty( $uploaded['document_id'] ) || ! is_scalar( $uploaded['document_id'] ) ) {
 			throw new Bachs_Api_Exception( __( 'Bachs did not return a document identifier.', 'bachs-woocommerce' ), 0, 'invalid_response' );
 		}
-		set_transient(
-			self::dispute_upload_transient_key( $id ),
-			array( 'document_id' => sanitize_text_field( (string) $uploaded['document_id'] ) ),
-			10 * MINUTE_IN_SECONDS
-		);
+		$api->update_dispute_evidence( $id, array( $field => sanitize_text_field( (string) $uploaded['document_id'] ) ) );
 	}
 
 	/** Require a deliberate confirmation before final dispute submission. */
 	private static function handle_submit_dispute( $api ) {
 		if ( ! isset( $_POST['confirm_submit'] ) || 'yes' !== wp_unslash( $_POST['confirm_submit'] ) ) {
-			throw new InvalidArgumentException( 'Dispute submission was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Dispute submission was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$api->submit_dispute( self::post_identifier( 'dispute_id' ) );
 	}
@@ -782,50 +1037,50 @@ final class Bachs_Admin_Tools {
 	/** Create a payout with a stable key derived from the merchant reference. */
 	private static function handle_create_payout( $api ) {
 		if ( ! isset( $_POST['confirm_payout'] ) || 'yes' !== wp_unslash( $_POST['confirm_payout'] ) ) {
-			throw new InvalidArgumentException( 'Payout was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Payout was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$destination = self::post_identifier( 'destination' );
 		$amount = self::post_decimal( 'amount' );
 		$reference = self::post_text( 'reference', 100 );
 		if ( false === $amount || ! self::is_positive_decimal( $amount ) || ! preg_match( '/^[A-Za-z0-9._-]{1,100}$/', $reference ) ) {
-			throw new InvalidArgumentException( 'Invalid payout values.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid payout values.', 'bachs-woocommerce' ) );
 		}
 		$payload = array( 'destination' => $destination, 'amount' => $amount, 'reference' => $reference );
 		$key = self::stable_operation_key( 'payout', $reference );
 		$pending = get_transient( self::payout_operation_transient_key() );
 		if ( is_array( $pending ) && isset( $pending['environment'], $pending['payload'], $pending['idempotency_key'] ) && Bachs_Settings::environment() === $pending['environment'] ) {
 			if ( $payload !== $pending['payload'] ) {
-				throw new InvalidArgumentException( 'A payout with an uncertain outcome is already saved. Retry that exact operation first.' );
+				throw new InvalidArgumentException( esc_html__( 'A payout with an uncertain outcome is already saved. Retry that exact operation first.', 'bachs-woocommerce' ) );
 			}
 			$key = $pending['idempotency_key'];
 		} else {
 			set_transient( self::payout_operation_transient_key(), array( 'environment' => Bachs_Settings::environment(), 'payload' => $payload, 'idempotency_key' => $key ), DAY_IN_SECONDS );
 		}
-		$api->create_payout( $payload, $key );
+		self::send_operation( static function () use ( $api, $payload, $key ) { return $api->create_payout( $payload, $key ); }, self::payout_operation_transient_key() );
 		delete_transient( self::payout_operation_transient_key() );
 	}
 
 	/** Retry a payout only after a manager confirms checking the payout history. */
 	private static function handle_retry_payout( $api ) {
 		if ( ! isset( $_POST['confirm_payout'] ) || 'yes' !== wp_unslash( $_POST['confirm_payout'] ) ) {
-			throw new InvalidArgumentException( 'Payout retry was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Payout retry was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$pending = get_transient( self::payout_operation_transient_key() );
 		if ( ! is_array( $pending ) || ! isset( $pending['environment'], $pending['payload'], $pending['idempotency_key'] ) || Bachs_Settings::environment() !== $pending['environment'] ) {
-			throw new InvalidArgumentException( 'No matching payout operation is available to retry.' );
+			throw new InvalidArgumentException( esc_html__( 'No matching payout operation is available to retry.', 'bachs-woocommerce' ) );
 		}
-		$api->create_payout( $pending['payload'], $pending['idempotency_key'] );
+		self::send_operation( static function () use ( $api, $pending ) { return $api->create_payout( $pending['payload'], $pending['idempotency_key'] ); }, self::payout_operation_transient_key() );
 		delete_transient( self::payout_operation_transient_key() );
 	}
 
 	/** Validate and update the schedule for exactly one Bachs balance currency. */
 	private static function handle_save_payout_schedule( $api ) {
 		if ( ! isset( $_POST['confirm_schedule'] ) || 'yes' !== wp_unslash( $_POST['confirm_schedule'] ) ) {
-			throw new InvalidArgumentException( 'Payout schedule change was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Payout schedule change was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$currency = strtoupper( self::post_text( 'currency', 10 ) );
 		if ( ! preg_match( '/^[A-Z0-9_]{3,10}$/', $currency ) ) {
-			throw new InvalidArgumentException( 'Invalid balance currency.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid balance currency.', 'bachs-woocommerce' ) );
 		}
 		$balances = $api->get_balances();
 		$balance_items = self::items( $balances, array( 'balances', 'items' ) );
@@ -837,18 +1092,18 @@ final class Bachs_Admin_Tools {
 			}
 		}
 		if ( ! $available ) {
-			throw new InvalidArgumentException( 'The selected currency is not in the merchant balance.' );
+			throw new InvalidArgumentException( esc_html__( 'The selected currency is not in the merchant balance.', 'bachs-woocommerce' ) );
 		}
 
 		$interval = self::post_text( 'interval', 16 );
 		if ( ! in_array( $interval, array( 'manual', 'instant', 'daily', 'weekly', 'monthly' ), true ) ) {
-			throw new InvalidArgumentException( 'Invalid payout interval.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid payout interval.', 'bachs-woocommerce' ) );
 		}
 		$schedule = array( 'interval' => $interval );
 		if ( in_array( $interval, array( 'daily', 'weekly', 'monthly' ), true ) ) {
 			$hour = isset( $_POST['anchor_hour_utc'] ) && is_scalar( $_POST['anchor_hour_utc'] ) ? (string) wp_unslash( $_POST['anchor_hour_utc'] ) : '';
 			if ( ! preg_match( '/^(?:[0-9]|1[0-9]|2[0-3])$/', $hour ) ) {
-				throw new InvalidArgumentException( 'Invalid payout schedule hour.' );
+				throw new InvalidArgumentException( esc_html__( 'Invalid payout schedule hour.', 'bachs-woocommerce' ) );
 			}
 			$schedule['anchor_hour_utc'] = (int) $hour;
 		}
@@ -862,7 +1117,7 @@ final class Bachs_Admin_Tools {
 			}
 			$days = array_values( array_unique( array_intersect( $days, array( 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday' ) ) ) );
 			if ( empty( $days ) ) {
-				throw new InvalidArgumentException( 'Select at least one weekly payout day.' );
+				throw new InvalidArgumentException( esc_html__( 'Select at least one weekly payout day.', 'bachs-woocommerce' ) );
 			}
 			$schedule['weekly_payout_days'] = $days;
 		}
@@ -870,12 +1125,12 @@ final class Bachs_Admin_Tools {
 			$raw_days = self::post_text( 'monthly_days', 100 );
 			$days = array_map( 'trim', explode( ',', $raw_days ) );
 			if ( empty( $days ) ) {
-				throw new InvalidArgumentException( 'Select at least one monthly payout day.' );
+				throw new InvalidArgumentException( esc_html__( 'Select at least one monthly payout day.', 'bachs-woocommerce' ) );
 			}
 			$monthly_days = array();
 			foreach ( $days as $day ) {
 				if ( ! preg_match( '/^(?:[1-9]|[12][0-9]|3[01])$/', $day ) ) {
-					throw new InvalidArgumentException( 'Monthly payout days must be from 1 to 31.' );
+					throw new InvalidArgumentException( esc_html__( 'Monthly payout days must be from 1 to 31.', 'bachs-woocommerce' ) );
 				}
 				$monthly_days[] = (int) $day;
 			}
@@ -885,7 +1140,7 @@ final class Bachs_Admin_Tools {
 		if ( '' !== $minimum_text && 'manual' !== $interval ) {
 			$minimum = self::post_decimal( 'minimum_amount' );
 			if ( false === $minimum || ! self::is_positive_decimal( $minimum ) ) {
-				throw new InvalidArgumentException( 'The minimum payout amount must be a positive decimal.' );
+				throw new InvalidArgumentException( esc_html__( 'The minimum payout amount must be a positive decimal.', 'bachs-woocommerce' ) );
 			}
 			$schedule['minimum_amount'] = $minimum;
 		}
@@ -897,22 +1152,13 @@ final class Bachs_Admin_Tools {
 	/** Create or retrieve the NGN virtual account for the selected environment. */
 	private static function handle_create_virtual_account( $api ) {
 		if ( ! isset( $_POST['confirm_virtual_account'] ) || 'yes' !== wp_unslash( $_POST['confirm_virtual_account'] ) ) {
-			throw new InvalidArgumentException( 'Virtual account action was not confirmed.' );
+			throw new InvalidArgumentException( esc_html__( 'Virtual account action was not confirmed.', 'bachs-woocommerce' ) );
 		}
 		$key = 'bachs-wc-virtual-account-' . Bachs_Settings::environment() . '-ngn';
 		$account = $api->create_virtual_account( array( 'currency' => 'NGN' ), $key );
 		if ( empty( $account['id'] ) || ! is_scalar( $account['id'] ) ) {
 			throw new Bachs_Api_Exception( __( 'Bachs did not return a virtual account identifier.', 'bachs-woocommerce' ), 0, 'invalid_response' );
 		}
-		$state = get_option( self::STATE_OPTION, array() );
-		if ( ! is_array( $state ) ) {
-			$state = array();
-		}
-		if ( ! isset( $state['virtual_accounts'] ) || ! is_array( $state['virtual_accounts'] ) ) {
-			$state['virtual_accounts'] = array();
-		}
-		$state['virtual_accounts'][ Bachs_Settings::environment() ] = sanitize_text_field( (string) $account['id'] );
-		update_option( self::STATE_OPTION, $state, false );
 	}
 
 	/** Merge administrator-selected booleans into current Bachs checkout settings. */
@@ -921,7 +1167,10 @@ final class Bachs_Admin_Tools {
 		$methods = isset( $current['enabled_payment_methods'] ) && is_array( $current['enabled_payment_methods'] ) ? $current['enabled_payment_methods'] : array();
 		$posted = isset( $_POST['methods'] ) && is_array( $_POST['methods'] ) ? wp_unslash( $_POST['methods'] ) : array();
 		foreach ( $methods as $method => $config ) {
-			if ( ! isset( $posted[ $method ] ) || ! is_array( $posted[ $method ] ) || ! is_array( $config ) ) {
+			if ( ! is_array( $config ) || ! preg_match( '/^[A-Z0-9_]{1,64}$/', (string) $method ) ) {
+				continue; // The form does not show this method, so leave it unchanged.
+			}
+			if ( ! isset( $posted[ $method ] ) || ! is_array( $posted[ $method ] ) ) {
 				$methods[ $method ]['enabled'] = false;
 				if ( isset( $methods[ $method ]['currencies'] ) && is_array( $methods[ $method ]['currencies'] ) ) {
 					foreach ( $methods[ $method ]['currencies'] as $currency => $unused ) {
@@ -940,7 +1189,7 @@ final class Bachs_Admin_Tools {
 		}
 		$fee = isset( $_POST['fee_preference'] ) ? sanitize_key( wp_unslash( $_POST['fee_preference'] ) ) : '';
 		if ( ! in_array( $fee, array( 'org_pays', 'customer_pays' ), true ) ) {
-			throw new InvalidArgumentException( 'Invalid fee preference.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid fee preference.', 'bachs-woocommerce' ) );
 		}
 		$api->update_checkout_settings( array( 'enabled_payment_methods' => $methods, 'fee_preference' => $fee ) );
 	}
@@ -949,12 +1198,7 @@ final class Bachs_Admin_Tools {
 	private static function handle_create_portal_session( $api ) {
 		$id = self::post_identifier( 'customer_id' );
 		$session = $api->create_customer_portal_session( $id );
-		$url = isset( $session['url'] ) && is_string( $session['url'] ) ? esc_url_raw( $session['url'] ) : '';
-		$parts = wp_parse_url( $url );
-		if ( '' === $url || ! is_array( $parts ) || 'https' !== ( isset( $parts['scheme'] ) ? strtolower( $parts['scheme'] ) : '' ) || 'portal.bachs.io' !== ( isset( $parts['host'] ) ? strtolower( $parts['host'] ) : '' ) ) {
-			throw new Bachs_Api_Exception( __( 'Bachs returned an invalid customer portal URL.', 'bachs-woocommerce' ), 0, 'invalid_response' );
-		}
-		set_transient( self::portal_transient_key(), $url, 3 * MINUTE_IN_SECONDS );
+		set_transient( self::portal_transient_key(), Bachs_Billing_Portal::portal_url( $session ), 3 * MINUTE_IN_SECONDS );
 	}
 
 	/** Display known admin-post notices without exposing provider response bodies. */
@@ -964,19 +1208,58 @@ final class Bachs_Admin_Tools {
 		}
 		$status = sanitize_key( wp_unslash( $_GET['bachs_tool_status'] ) );
 		if ( 'success' === $status ) {
-			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'The Bachs action was completed.', 'bachs-woocommerce' ) . '</p></div>';
-		} elseif ( 'invalid' === $status ) {
-			echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'The submitted values were incomplete or invalid. Review the form and try again.', 'bachs-woocommerce' ) . '</p></div>';
-		} elseif ( 'api_error' === $status ) {
-			$code = isset( $_GET['bachs_error_code'] ) ? sanitize_key( wp_unslash( $_GET['bachs_error_code'] ) ) : '';
-			echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'Bachs could not complete the request. Check the API key scopes and review the WooCommerce Bachs log.', 'bachs-woocommerce' ) . ( '' !== $code ? ' ' . esc_html__( 'Provider error code:', 'bachs-woocommerce' ) . ' <code>' . esc_html( $code ) . '</code>' : '' ) . '</p></div>';
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Done. Bachs accepted the change.', 'bachs-woocommerce' ) . '</p></div>';
+			return;
 		}
+		$key     = 'bachs_wc_tool_error_' . get_current_user_id();
+		$message = get_transient( $key );
+		delete_transient( $key );
+		if ( ! is_string( $message ) || '' === $message ) {
+			$message = __( 'That did not work. Check the form and the WooCommerce log, then try again.', 'bachs-woocommerce' );
+		}
+		echo '<div class="notice notice-error is-dismissible"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
-	/** Show a bounded error message when a read request fails. */
+	/** Keep an error message for the next page view of this administrator. */
+	private static function save_error( $message ) {
+		set_transient( 'bachs_wc_tool_error_' . get_current_user_id(), $message, 2 * MINUTE_IN_SECONDS );
+	}
+
+	/** Explain an API failure in terms of what the store manager can do. */
+	private static function explain( $exception ) {
+		$status = $exception->get_http_status();
+		if ( 401 === $status ) {
+			$message = __( 'Bachs rejected the API key. Copy it again from the Developer Portal and check that it belongs to the selected environment.', 'bachs-woocommerce' );
+		} elseif ( 403 === $status ) {
+			$message = __( 'This API key does not have permission for this. Add the permission in the Bachs Developer Portal, then try again.', 'bachs-woocommerce' );
+		} elseif ( 429 === $status ) {
+			$message = __( 'Bachs is receiving too many requests. Wait a minute, then try again.', 'bachs-woocommerce' );
+		} elseif ( 0 === $status || $status >= 500 ) {
+			$message = $exception->getMessage();
+		} else {
+			$message = __( 'Bachs did not accept the request.', 'bachs-woocommerce' );
+		}
+		return trim( $message . ' ' . $exception->get_detail() );
+	}
+
+	/** Show why one section could not load. */
 	private static function render_api_error( $exception ) {
-		$code = $exception->get_error_code();
-		echo '<div class="notice notice-error"><p>' . esc_html__( 'Bachs data could not be loaded. Check that the selected key has the required read scope.', 'bachs-woocommerce' ) . ( '' !== $code ? ' ' . esc_html__( 'Provider error code:', 'bachs-woocommerce' ) . ' <code>' . esc_html( $code ) . '</code>' : '' ) . '</p></div>';
+		echo '<div class="notice notice-error inline"><p>' . esc_html( self::explain( $exception ) ) . '</p></div>';
+	}
+
+	/**
+	 * Run one read so that a missing permission only hides its own section.
+	 *
+	 * @param callable $read API call.
+	 * @return array|null Response, or null after showing the error.
+	 */
+	private static function read( $read ) {
+		try {
+			return $read();
+		} catch ( Bachs_Api_Exception $exception ) {
+			self::render_api_error( $exception );
+			return null;
+		}
 	}
 
 	/** Start a protected admin-post form. */
@@ -997,6 +1280,9 @@ final class Bachs_Admin_Tools {
 
 	/** Return the first array page collection from a provider response. */
 	private static function items( $response, $keys ) {
+		if ( ! is_array( $response ) ) {
+			return array();
+		}
 		foreach ( $keys as $key ) {
 			if ( isset( $response[ $key ] ) && is_array( $response[ $key ] ) ) {
 				return array_values( array_filter( $response[ $key ], 'is_array' ) );
@@ -1092,7 +1378,7 @@ final class Bachs_Admin_Tools {
 	private static function post_identifier( $key ) {
 		$value = self::post_text( $key, 128 );
 		if ( ! preg_match( '/^[A-Za-z0-9_-]{1,128}$/', $value ) ) {
-			throw new InvalidArgumentException( 'Invalid provider ID.' );
+			throw new InvalidArgumentException( esc_html__( 'Invalid provider ID.', 'bachs-woocommerce' ) );
 		}
 		return $value;
 	}
@@ -1104,9 +1390,9 @@ final class Bachs_Admin_Tools {
 
 	/** Redirect back to the selected tool with a safe result code. */
 	private static function redirect( $tab, $status, $error_code = '', $extra = array() ) {
-		$allowed = array( 'products', 'subscriptions', 'disputes', 'payouts', 'virtual', 'checkout', 'portal' );
+		$allowed = array( 'overview', 'products', 'subscriptions', 'disputes', 'payouts', 'virtual', 'checkout', 'portal' );
 		if ( ! in_array( $tab, $allowed, true ) ) {
-			$tab = 'products';
+			$tab = 'overview';
 		}
 		$args = array( 'page' => self::PAGE_SLUG, 'tab' => $tab, 'bachs_tool_status' => $status );
 		if ( 'disputes' === $tab && isset( $extra['dispute_id'] ) && preg_match( '/^[A-Za-z0-9_-]{1,128}$/', (string) $extra['dispute_id'] ) ) {
@@ -1124,9 +1410,14 @@ final class Bachs_Admin_Tools {
 		return 'bachs_wc_portal_' . absint( get_current_user_id() );
 	}
 
-	/** Build a transient key that cannot be controlled outside the dispute ID allow-list. */
-	private static function dispute_upload_transient_key( $dispute_id ) {
-		return 'bachs_wc_upload_' . absint( get_current_user_id() ) . '_' . substr( hash( 'sha256', (string) $dispute_id ), 0, 16 );
+	/** Evidence fields that hold an uploaded document. */
+	private static function attachment_fields() {
+		return array(
+			'customer_communication_attachment_id' => __( 'Customer communication', 'bachs-woocommerce' ),
+			'cancellation_policy_attachment_id'    => __( 'Cancellation policy', 'bachs-woocommerce' ),
+			'refund_policy_attachment_id'          => __( 'Refund policy', 'bachs-woocommerce' ),
+			'uncategorized_attachment_id'          => __( 'Other supporting document', 'bachs-woocommerce' ),
+		);
 	}
 
 	/** Use separate short-lived operation slots for the current admin and environment. */

@@ -17,3 +17,6 @@ bachs-woocommerce-*.zip
 coverage/
 vendor/
 node_modules/
+
+# A separate plugin with its own repository.
+/bachs-donations/

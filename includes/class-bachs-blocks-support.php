@@ -17,6 +17,16 @@ final class Bachs_Blocks_Support {
 	 */
 	public static function register_hooks() {
 		add_action( 'woocommerce_blocks_payment_method_type_registration', array( __CLASS__, 'register_payment_method' ) );
+		add_action( 'woocommerce_blocks_enqueue_checkout_block_scripts_after', array( __CLASS__, 'enqueue_styles' ) );
+	}
+
+	/**
+	 * Load the shared checkout styles with the Checkout block.
+	 *
+	 * @return void
+	 */
+	public static function enqueue_styles() {
+		wp_enqueue_style( 'bachs-wc-checkout', BACHS_WC_URL . 'assets/css/checkout.css', array(), BACHS_WC_VERSION );
 	}
 
 	/**

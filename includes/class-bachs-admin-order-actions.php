@@ -50,7 +50,7 @@ final class Bachs_Admin_Order_Actions {
 		}
 
 		try {
-			Bachs_Order_Service::reconcile( $order, new Bachs_Api_Client() );
+			Bachs_Order_Service::reconcile( $order, Bachs_Order_Service::client_for( $order ) );
 		} catch ( Bachs_Api_Exception $exception ) {
 			$order->add_order_note(
 				sprintf(
